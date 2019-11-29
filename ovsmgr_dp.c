@@ -314,6 +314,67 @@ static void ovsmgr_dp_flow_dump(struct sw_flow *flow)
 }
 
 /*
+ * ovsmgr_dp_mcast_port_dev_find()
+ *	Find egress datapath port, given skb and datapath interface (dev)
+ */
+static struct net_device *ovsmgr_dp_mcast_port_dev_find(struct ovsmgr_dp *nod,
+							    struct ovsmgr_dp_port *master,
+							    struct ovsmgr_dp_flow *flow, struct sk_buff *skb)
+{
+	struct ovsmgr_dp_port *p;
+	struct sw_flow_key key;
+	struct net_device *dev;
+
+	/*
+	 * For multicast flow there is only one flow rule in datapath.  In case
+	 * of multicast routing flow there is no flow from OVS bridge interface
+	 * to bridge port.  The only way is to search for all the ports that are
+	 * part of bridge.
+	 *
+	 * Create a originate flow key
+	 */
+	memset(&key, 0, sizeof(key));
+	ether_addr_copy(key.eth.src, flow->dmac);
+	ether_addr_copy(key.eth.dst, flow->smac);
+
+	if (flow->tuple.ip_version == 4) {
+		key.ipv4.addr.src = flow->tuple.ipv4.dst;
+		key.ipv4.addr.dst = flow->tuple.ipv4.src;
+		key.eth.type = htons(ETH_P_IP);
+	} else {
+		memcpy(&key.ipv6.addr.src, &flow->tuple.ipv6.dst, sizeof(key.ipv6.addr.dst));
+		memcpy(&key.ipv6.addr.dst, &flow->tuple.ipv6.src, sizeof(key.ipv6.addr.src));
+		key.eth.type = htons(ETH_P_IPV6);
+	}
+
+	key.tp.src = htons(flow->tuple.dst_port);
+	key.tp.dst = htons(flow->tuple.src_port);
+	key.ip.proto = flow->tuple.protocol;
+
+	read_lock(&ovsmgr_ctx.lock);
+	list_for_each_entry(p, &nod->port_list, node) {
+		/*
+		 * Skip search if the port is not part of same bridge
+		 */
+		if (p->master_dev != master->dev) {
+			continue;
+		}
+
+		key.phy.in_port = p->vport_num;
+		dev = ovs_accel_egress_dev_find(nod->dp, &key, skb);
+		if (dev) {
+			read_unlock(&ovsmgr_ctx.lock);
+			ovsmgr_info("%p: Found the egress interface for this flow, returning ingress port: %s\n",
+					nod, p->dev->name);
+			return p->dev;
+		}
+	}
+
+	read_unlock(&ovsmgr_ctx.lock);
+	return NULL;
+}
+
+/*
  * ovsmgr_dp_flow_can_accel()
  *	Validate flow and actions and see if flow can be accelerated
  */
@@ -659,8 +720,20 @@ static void ovsmgr_dp_flow_set(void *dp, struct sw_flow *sf, struct sw_flow_acti
 	ovsmgr_info("%p: flow set - %p:%p\n", dp, sf, sfa);
 	ovsmgr_dp_flow_dump(sf);
 
-	if (!ovsmgr_dp_flow_get(dp, sf, &flow)) {
-		info.flow = &flow;
+	if (ovsmgr_dp_flow_get(dp, sf, &flow)) {
+		return;
+	}
+
+	info.flow = &flow;
+	if (is_multicast_ether_addr(flow.dmac)) {
+		/*
+		 * Multicast flow is updated, send change notifier.
+		 */
+		ovsmgr_notifiers_call(&info, OVSMGR_DP_FLOW_CHANGE);
+	} else {
+		/*
+		 * Unicast flow is updated, send delete notifier.
+		 */
 		ovsmgr_notifiers_call(&info, OVSMGR_DP_FLOW_DEL);
 	}
 }
@@ -1117,6 +1190,14 @@ struct net_device *ovsmgr_dp_port_dev_find(struct sk_buff *skb,
 	dp = nod->dp;
 	vport_num = nodp->vport_num;
 	read_unlock_bh(&ovsmgr_ctx.lock);
+
+	/*
+	 * Multicast address requires finding the ingress interface through all
+	 * bridge ports
+	 */
+	if (is_multicast_ether_addr(flow->smac)) {
+		return ovsmgr_dp_mcast_port_dev_find(nod, nodp, flow, skb);
+	}
 
 	ether_addr_copy(flow->smac, dev->dev_addr);
 	ovsmgr_dp_flow_key_fill(flow, vport_num, &key);
