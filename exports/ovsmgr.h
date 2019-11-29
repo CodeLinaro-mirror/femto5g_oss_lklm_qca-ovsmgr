@@ -35,6 +35,8 @@
 #define OVSMGR_DP_FLOW_DEL 8
 #define OVSMGR_DP_FLOW_CHANGE 9
 #define OVSMGR_DP_FLOW_TBL_FLUSH 10
+#define OVSMGR_DP_VLAN_ADD 11
+#define OVSMGR_DP_VLAN_DEL 12
 
 /*
  * Hook numbers
@@ -46,6 +48,16 @@
  * Signature to validate if skb->cb is populated by OVS manager
  */
 #define OVS_SIGNATURE 0xAEAD1246
+
+enum ovsmgr_flow_status {
+	OVSMGR_FLOW_STATUS_ALLOW_ACCEL,		/* Allow the acceleration of the flow, no VLAN operation */
+	OVSMGR_FLOW_STATUS_DENY_ACCEL,		/* Deny the acceleration of the flow */
+	OVSMGR_FLOW_STATUS_DENY_ACCEL_EGRESS,	/* outdev in flow is not allowed for acceleration */
+	OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL,	/* Allow the acceleration of the flow, single VLAN operation */
+	OVSMGR_FLOW_STATUS_ALLOW_VLAN_QINQ_ACCEL,
+						/* Allow the acceleration of the flow, QinQ VLAN operation */
+	OVSMGR_FLOW_STATUS_UNKNOWN		/* Flow status is unknown */
+};
 
 /*
  * ovsmgr_skb_cb
@@ -106,6 +118,7 @@ struct ovsmgr_dp_flow {
 	struct net_device *outdev;		/* Egress interface */
 	uint8_t smac[ETH_ALEN];			/* Source MAC */
 	uint8_t dmac[ETH_ALEN];			/* Destination MAC */
+	struct vlan_hdr ingress_vlan;		/* Ingress VLAN header */
 	struct ovsmgr_dp_tuple tuple;		/* Flow tuple */
 	bool is_routed;				/* Routed flag, set when flow is routed */
 };
@@ -143,6 +156,16 @@ struct ovsmgr_dp_port_info {
 };
 
 /*
+ * ovsmgr_dp_port_vlan_info
+ *	Port VLAN notification structure
+ */
+struct ovsmgr_dp_port_vlan_info {
+	struct vlan_hdr vh;
+	struct net_device *master;
+	struct net_device *dev;
+};
+
+/*
  * ovsmgr_notifiers_info
  *	Notifiers structure
  */
@@ -150,6 +173,7 @@ struct ovsmgr_notifiers_info {
 	union {
 		struct net_device *dev;			/* Netdev for bridge add/del notification */
 		struct ovsmgr_dp_port_info *port;	/* Port details for port add/del notification */
+		struct ovsmgr_dp_port_vlan_info *vlan;	/* Port VLAN details for VLAN add/del notification */
 		struct ovsmgr_dp_flow *flow;		/* Flow details for datapath flow add/del notification */
 	};
 };
@@ -163,7 +187,8 @@ void ovsmgr_bridge_interface_stats_update(struct net_device *dev,
 					  uint32_t tx_packets, uint32_t tx_bytes);
 void ovsmgr_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_flow_stats *stats);
 struct net_device *ovsmgr_port_find(struct sk_buff *skb, struct net_device *dev, struct ovsmgr_dp_flow *flow);
-struct ovsmgr_vlan_info *ovsmgr_vlan_info_get(struct net_device *dev, struct ovsmgr_dp_flow *flow);
+enum ovsmgr_flow_status ovsmgr_flow_info_get(struct ovsmgr_dp_flow *flow,
+					      struct sk_buff *skb, struct ovsmgr_vlan_info *ovi);
 struct net_device *ovsmgr_dev_get_master(struct net_device *dev);
 bool ovsmgr_is_ovs_master(struct net_device *dev);
 

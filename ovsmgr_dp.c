@@ -551,6 +551,8 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 {
 	struct sw_flow_key *key = &sf->key;
 
+	memset(flow, 0, sizeof(*flow));
+
 	flow->indev = ovs_accel_dev_find(dp, key->phy.in_port);
 	if (!flow->indev) {
 		ovsmgr_warn("%p: Input device (indev) is NULL\n", sf);
@@ -575,6 +577,14 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 	} else {
 		ovsmgr_warn("%p: Eth type is not accelerated: %x\n", sf, htons(key->eth.type));
 		return -EINVAL;
+	}
+
+	/*
+	 * copy ingress VLAN
+	 */
+	if (key->eth.tci) {
+		flow->ingress_vlan.h_vlan_TCI = ntohs(key->eth.tci) & ~VLAN_TAG_PRESENT;
+		ovsmgr_info("%p: ingress VLAN tag is %X\n", sf, flow->ingress_vlan.h_vlan_TCI);
 	}
 
 	flow->tuple.src_port = key->tp.src;
@@ -682,6 +692,75 @@ static void ovsmgr_dp_pkt_process(void *dp, struct sk_buff *skb, struct sw_flow_
 }
 
 /*
+ * ovsmgr_dp_port_vlan_notify()
+ *	Send VLAN add/del notification
+ */
+static void ovsmgr_dp_port_vlan_notify(void *dp, struct ovsmgr_dp_flow *flow, int event)
+{
+	struct ovsmgr_dp_port_vlan_info vlan;
+	struct ovsmgr_notifiers_info info;
+	struct ovsmgr_dp_port *nodp;
+	struct ovsmgr_dp *nod;
+	int i;
+
+	read_lock_bh(&ovsmgr_ctx.lock);
+
+	nod = ovsmgr_dp_find(dp);
+	if (!nod) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%p: datapath instance is not found\n", dp);
+		return;
+	}
+
+	nodp = ovsmgr_dp_port_find_by_dev(nod, flow->indev);
+	if (!nodp) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%p: Port is not found, dev = %s\n", dp, flow->indev->name);
+		return;
+	}
+
+	/*
+	 * Check if VLAN is set for the port.
+	 */
+	for (i = 0; i < OVSMGR_PORT_VLAN_MAX_CNT; i++) {
+		if (nodp->vlan[i].h_vlan_TCI == flow->ingress_vlan.h_vlan_TCI) {
+			if (event == OVSMGR_DP_VLAN_ADD) {
+				/*
+				 * VLAN ID is already notified
+				 */
+				read_unlock_bh(&ovsmgr_ctx.lock);
+				return;
+			}
+
+			if (event == OVSMGR_DP_VLAN_DEL) {
+				vlan.dev = flow->indev;
+				vlan.master = nodp->master_dev;
+				vlan.vh.h_vlan_TCI = flow->ingress_vlan.h_vlan_TCI;
+				info.vlan = &vlan;
+				ovsmgr_notifiers_call(&info, OVSMGR_DP_VLAN_DEL);
+				nodp->vlan[i].h_vlan_TCI = 0;
+				read_unlock_bh(&ovsmgr_ctx.lock);
+				return;
+			}
+		}
+	}
+
+	for (i = 0; i < OVSMGR_PORT_VLAN_MAX_CNT; i++) {
+		if (!nodp->vlan[i].h_vlan_TCI) {
+			nodp->vlan[i].h_vlan_TCI = flow->ingress_vlan.h_vlan_TCI;
+			vlan.dev = flow->indev;
+			vlan.master = nodp->master_dev;
+			vlan.vh.h_vlan_TCI = flow->ingress_vlan.h_vlan_TCI;
+			info.vlan = &vlan;
+			ovsmgr_notifiers_call(&info, OVSMGR_DP_VLAN_ADD);
+			break;
+		}
+	}
+
+	read_unlock_bh(&ovsmgr_ctx.lock);
+}
+
+/*
  * ovsmgr_dp_flow_tbl_flush()
  *	Flow table is flushed in datapath
  */
@@ -703,6 +782,10 @@ static void ovsmgr_dp_flow_del(void *dp, struct sw_flow *sf)
 	ovsmgr_dp_flow_dump(sf);
 
 	if (!ovsmgr_dp_flow_get(dp, sf, &flow)) {
+		if (flow.ingress_vlan.h_vlan_TCI) {
+			ovsmgr_dp_port_vlan_notify(dp, &flow, OVSMGR_DP_VLAN_DEL);
+		}
+
 		info.flow = &flow;
 		ovsmgr_notifiers_call(&info, OVSMGR_DP_FLOW_DEL);
 	}
@@ -751,6 +834,10 @@ static void ovsmgr_dp_flow_add(void *dp, struct sw_flow *sf)
 	ovsmgr_dp_flow_dump(sf);
 
 	if (!ovsmgr_dp_flow_get(dp, sf, &flow)) {
+		if (flow.ingress_vlan.h_vlan_TCI) {
+			ovsmgr_dp_port_vlan_notify(dp, &flow, OVSMGR_DP_VLAN_ADD);
+		}
+
 		info.flow = &flow;
 		ovsmgr_notifiers_call(&info, OVSMGR_DP_FLOW_ADD);
 	}
@@ -991,6 +1078,10 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 	ether_addr_copy(key->eth.src, flow->smac);
 	ether_addr_copy(key->eth.dst, flow->dmac);
 
+	if (flow->ingress_vlan.h_vlan_TCI) {
+		key->eth.tci = htons(flow->ingress_vlan.h_vlan_TCI | VLAN_TAG_PRESENT);
+	}
+
 	if (flow->tuple.ip_version == 4) {
 		key->ipv4.addr.src = flow->tuple.ipv4.src;
 		key->ipv4.addr.dst = flow->tuple.ipv4.dst;
@@ -1006,6 +1097,174 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 	key->ip.proto = flow->tuple.protocol;
 
 	ovsmgr_dp_flow_key_dump(key);
+}
+
+/*
+ * ovsmgr_dp_flow_info_get()
+ *	Fill key from flow and in_port
+ */
+enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
+						     struct sk_buff *skb, struct ovsmgr_vlan_info *ovi)
+{
+	struct ovsmgr_dp_port *in_port, *out_port;
+	struct sw_flow_actions *acts;
+	struct sw_flow_key key;
+	struct ovsmgr_dp *nod;
+	const struct nlattr *a;
+	struct sw_flow *sf;
+	enum ovsmgr_flow_status status = OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	bool found_egress = false;
+	int in_port_num, out_port_num;
+	int vlan_index = 0;
+	int rem;
+
+	read_lock_bh(&ovsmgr_ctx.lock);
+
+	nod = ovsmgr_dp_find_by_dev(flow->indev);
+	if (unlikely(!nod)) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%p: Couldn't find datapath instance for dev = %s\n", flow, flow->indev->name);
+		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	}
+
+	in_port = ovsmgr_dp_port_find_by_dev(nod, flow->indev);
+	if (!in_port) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%p: input datapath port instance is not found for dev = %s\n",
+				nod, flow->indev->name);
+		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	}
+
+	out_port = ovsmgr_dp_port_find_by_dev(nod, flow->outdev);
+	if (!out_port) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%p: output datapath port instance is not found for dev = %s\n",
+				nod, flow->outdev->name);
+		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	}
+
+	in_port_num = in_port->vport_num;
+	out_port_num = out_port->vport_num;
+	read_unlock_bh(&ovsmgr_ctx.lock);
+
+	ovsmgr_dp_flow_key_fill(flow, in_port_num, &key);
+
+	/*
+	 * If ingress packet is VLAN tagged then copy VLAN ID
+	 */
+	if (flow->ingress_vlan.h_vlan_TCI) {
+		/*
+		 * If ingress vlan is set then there is no need to update
+		 * ovi->ingress, caller is already aware that there is
+		 * ingress VLAN header.
+		 * This case is valid for multicast flow when there is an
+		 * egress list update.
+		 * Fill TCI in key, OVS datapath expects VLAN_TAG_PRESENT
+		 * to be set in TCI.
+		 */
+		key.eth.tci = htons(flow->ingress_vlan.h_vlan_TCI) | VLAN_TAG_PRESENT;
+	} else if (skb && skb_vlan_tag_present(skb)) {
+		/*
+		 * Read VLAN tag from skb
+		 * VLAN_TAG_PRESENT is set by kernel in skb, fill TCI in key.
+		 */
+		key.eth.tci = htons(skb->vlan_tci);
+		ovi->ingress[0].h_vlan_TCI = skb_vlan_tag_get(skb);
+		ovi->ingress[0].h_vlan_encapsulated_proto = ntohs(skb->vlan_proto);
+		ovsmgr_info("Ingress VLAN : id = %x:%x\n",
+				ovi->ingress[0].h_vlan_encapsulated_proto,
+				ovi->ingress[0].h_vlan_TCI);
+		status = OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
+	}
+
+	sf = ovs_accel_flow_find(nod->dp, &key);
+	if (!sf) {
+		ovsmgr_warn("%p:Couldn't find flow rule\n", flow);
+		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	}
+
+	rcu_read_lock();
+
+	/*
+	 * Flow is found, find if VLAN operations are needed and check
+	 * if egress port is allowed.
+	 */
+	acts = rcu_dereference(sf->sf_acts);
+	rcu_read_unlock();
+
+	for (a = acts->actions, rem = acts->actions_len; rem > 0;
+	     a = nla_next(a, &rem)) {
+		switch (nla_type(a)) {
+		case OVS_ACTION_ATTR_OUTPUT:
+			if (out_port_num == nla_get_u32(a)) {
+				ovsmgr_info("%p: Found egress port in flow rule: %d\n", flow, out_port_num);
+				found_egress = true;
+				if (status == OVSMGR_FLOW_STATUS_DENY_ACCEL)
+					status = OVSMGR_FLOW_STATUS_ALLOW_ACCEL;
+				break;
+			}
+
+			/*
+			 * output port do not match, reset vlan parameters if they are set.
+			 */
+			if (!vlan_index) {
+				break;
+			}
+
+			vlan_index--;
+			ovi->egress[vlan_index].h_vlan_TCI = 0;
+			ovi->egress[vlan_index].h_vlan_encapsulated_proto = 0;
+			break;
+
+		case OVS_ACTION_ATTR_PUSH_VLAN: {
+			const struct ovs_action_push_vlan *vlan;
+
+			vlan = nla_data(a);
+			ovsmgr_info("Vlan details:\n");
+			ovsmgr_info("\tvlan_tpid = %x\n", vlan->vlan_tpid);
+			ovsmgr_info("\tvlan_tci = %x\n", vlan->vlan_tci & ~VLAN_TAG_PRESENT);
+
+			/*
+			 * Allow only two VLAN headers
+			 */
+			if (vlan_index == 2) {
+				ovsmgr_info("%p: More than 2 VLAN headers, don't accelerate\n", flow);
+				return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+			}
+
+			ovi->egress[vlan_index].h_vlan_TCI = ntohs(vlan->vlan_tci) & ~VLAN_TAG_PRESENT;
+			ovi->egress[vlan_index].h_vlan_encapsulated_proto = ntohs(vlan->vlan_tpid);
+			vlan_index++;
+			break;
+		}
+
+		case OVS_ACTION_ATTR_POP_VLAN:
+			break;
+		}
+
+		/*
+		 * If the egress port is found then the job is done.
+		 */
+		if (found_egress) {
+			break;
+		}
+	}
+
+	switch (vlan_index) {
+	case 1: /* return single VLAN operation. */
+		return OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
+	case 2: /* return QinQ VLAN operation. */
+		return OVSMGR_FLOW_STATUS_ALLOW_VLAN_QINQ_ACCEL;
+	default:
+		/*
+		 * Do not accelerate if flow->outdev is not part of output list
+		 */
+		if (!found_egress) {
+			return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+		}
+	}
+
+	return status;
 }
 
 /*

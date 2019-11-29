@@ -26,6 +26,11 @@
 #define OVSMGR_DEBUG_LVL_TRACE 4	/* Turn on debug for trace. */
 
 /*
+ * Maximum number of VLAN's per port
+ */
+#define OVSMGR_PORT_VLAN_MAX_CNT 32
+
+/*
  * Compile messages for dynamic enable/disable
  */
 #define ovsmgr_error(s, ...) do { \
@@ -93,17 +98,15 @@ struct ovsmgr_ctx {
  *	Datapath port details
  */
 struct ovsmgr_dp_port {
-	struct list_head node;		/* To add to port_list */
-	struct net_device *dev;		/* Port netdev  */
-	struct net_device *master_dev;	/* Master netdev */
-	char master_name[IFNAMSIZ];	/* Master device name */
-	void *vport;			/* OVS datapath port context */
-	int vport_num;			/* OVS datapath port number */
-	enum ovs_vport_type vport_type;	/* OVS datapath port type */
-	bool add_notified;		/* Set to true if port add notifier is sent */
-#if defined(OVSMGR_PPE_SUPPORT)
-	uint32_t vsi;			/* Port vsi */
-#endif
+	struct list_head node;				/* To add to port_list */
+	struct net_device *dev;				/* Port netdev  */
+	struct net_device *master_dev;			/* Master netdev */
+	struct vlan_hdr vlan[OVSMGR_PORT_VLAN_MAX_CNT];	/* VLAN configuration for this port */
+	char master_name[IFNAMSIZ];			/* Master device name */
+	void *vport;					/* OVS datapath port context */
+	int vport_num;					/* OVS datapath port number */
+	enum ovs_vport_type vport_type;			/* OVS datapath port type */
+	bool add_notified;				/* Set to true if port add notifier is sent */
 };
 
 /*
@@ -115,9 +118,6 @@ struct ovsmgr_dp {
 	struct list_head port_list;	/* List of bridge ports */
 	struct net_device *dev;		/* netdev representing data path */
 	void *dp;			/* OVS data path context */
-#if defined(OVSMGR_MGR_PPE_SUPPORT)
-	uint32_t vsi;			/* PPE bridge VSI */
-#endif
 };
 
 /*
@@ -142,5 +142,7 @@ struct net_device *ovsmgr_dp_port_dev_find(struct sk_buff *skb,
 					       struct net_device *dev, struct ovsmgr_dp_flow *flow);
 struct net_device *ovsmgr_dp_dev_get_master(struct net_device *dev);
 bool ovsmgr_dp_dev_is_master(struct net_device *dev);
+enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
+						     struct sk_buff *skb, struct ovsmgr_vlan_info *ovi);
 
 #endif /* __OVSMGR_PRIV__H */

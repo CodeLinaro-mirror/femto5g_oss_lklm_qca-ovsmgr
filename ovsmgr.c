@@ -172,14 +172,15 @@ struct net_device *ovsmgr_port_find(struct sk_buff *skb, struct net_device *dev,
 EXPORT_SYMBOL(ovsmgr_port_find);
 
 /*
- * ovsmgr_vlan_info_get()
- *	Find VLAN details from datapath flow using flow and egress dev
+ * ovsmgr_flow_info_get()
+ *	Find datapath flow details using flow and skb
  */
-struct ovsmgr_vlan_info *ovsmgr_vlan_info_get(struct net_device *dev, struct ovsmgr_dp_flow *flow)
+enum ovsmgr_flow_status ovsmgr_flow_info_get(struct ovsmgr_dp_flow *flow,
+					      struct sk_buff *skb, struct ovsmgr_vlan_info *ovi)
 {
-	return NULL;
+	return ovsmgr_dp_flow_info_get(flow, skb, ovi);
 }
-EXPORT_SYMBOL(ovsmgr_vlan_info_get);
+EXPORT_SYMBOL(ovsmgr_flow_info_get);
 
 /*
  * ovsmgr_init()
