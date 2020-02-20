@@ -1366,8 +1366,6 @@ void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_f
 	struct ovsmgr_dp_port *in_port, *out_port;
 	struct ovsmgr_dp *nod;
 	void *out_vport;
-	int pkts = stats->tx_pkts + stats->rx_pkts;
-	int bytes = stats->tx_bytes + stats->rx_bytes;
 	int in_port_num;
 
 	/*
@@ -1407,7 +1405,7 @@ void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_f
 	read_unlock_bh(&ovsmgr_ctx.lock);
 
 	ovsmgr_dp_flow_key_fill(flow, in_port_num, &key);
-	if (ovs_accel_flow_stats_update(nod->dp, out_vport, &key, pkts, bytes)) {
+	if (ovs_accel_flow_stats_update(nod->dp, out_vport, &key, stats->pkts, stats->bytes)) {
 		ovsmgr_warn("%p: Couldnt update statistics\n", nod->dp);
 	}
 }

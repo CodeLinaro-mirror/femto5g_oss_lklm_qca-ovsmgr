@@ -128,10 +128,8 @@ struct ovsmgr_dp_flow {
  *	Datapath flow statistics
  */
 struct ovsmgr_dp_flow_stats {
-	uint32_t tx_pkts;	/* Transmit packets count */
-	uint32_t tx_bytes;	/* Transmit bytes count */
-	uint32_t rx_pkts;	/* Receive packets count */
-	uint32_t rx_bytes;	/* Receive bytes count */
+	uint32_t pkts;	/* Number of received packets matching the flow */
+	uint32_t bytes;	/* Number of received bytes matching the flow */
 };
 
 /*
