@@ -20,6 +20,7 @@
 
 #include <asm/atomic.h>
 #include <linux/etherdevice.h>
+
 /*
  * OpenVSwitch header files
  */
@@ -169,13 +170,18 @@ static void ovsmgr_dp_flow_key_dump(struct sw_flow_key *key)
 	ovsmgr_trace("Eth:\n");
 	ovsmgr_trace("\tsmac = %pM\n", &key->eth.src);
 	ovsmgr_trace("\tdmac = %pM\n", &key->eth.dst);
-	ovsmgr_trace("\ttci = %x\n", key->eth.tci);
 	ovsmgr_trace("\ttype = %x\n", key->eth.type);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0))
+	ovsmgr_trace("\tcvlan tci = %x\n", OVSMGR_KEY_CVLAN_TCI(key));
+#endif
+	ovsmgr_trace("\tvlan tci = %x\n", OVSMGR_KEY_VLAN_TCI(key));
 
 	ovsmgr_trace("IP:\n");
 	ovsmgr_trace("\tproto = %d\n", key->ip.proto);
 	ovsmgr_trace("\ttos = %d\n", key->ip.tos);
 	ovsmgr_trace("\tttl = %d\n", key->ip.ttl);
+
 	ovsmgr_trace("\tfrag = %d\n", key->ip.frag);
 
 	ovsmgr_trace("TCP/UDP:\n");
@@ -196,9 +202,15 @@ static void ovsmgr_dp_flow_key_dump(struct sw_flow_key *key)
 	}
 
 	ovsmgr_trace("CT:\n");
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
 	ovsmgr_trace("\tzone = %x\n", key->ct.zone);
-	ovsmgr_trace("\tmark = %x\n", key->ct.mark);
 	ovsmgr_trace("\tstate = %x\n", key->ct.state);
+#else
+	ovsmgr_trace("\tzone = %x\n", key->ct_zone);
+	ovsmgr_trace("\tstate = %x\n", key->ct_state);
+#endif
+
+	ovsmgr_trace("\tmark = %x\n", key->ct.mark);
 	ovsmgr_trace("\tlabel: ");
 	for (i = 0 ; i < OVS_CT_LABELS_LEN ; i++) {
 		ovsmgr_trace("%x ", key->ct.labels.ct_labels[i]);
@@ -582,8 +594,8 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 	/*
 	 * copy ingress VLAN
 	 */
-	if (key->eth.tci) {
-		flow->ingress_vlan.h_vlan_TCI = ntohs(key->eth.tci) & ~VLAN_TAG_PRESENT;
+	if (OVSMGR_KEY_VLAN_TCI(key)) {
+		flow->ingress_vlan.h_vlan_TCI = ntohs(OVSMGR_KEY_VLAN_TCI(key)) & ~VLAN_TAG_PRESENT;
 		ovsmgr_info("%px: ingress VLAN tag is %X\n", sf, flow->ingress_vlan.h_vlan_TCI);
 	}
 
@@ -1078,8 +1090,12 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 	ether_addr_copy(key->eth.src, flow->smac);
 	ether_addr_copy(key->eth.dst, flow->dmac);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0))
+	key->mac_proto = MAC_PROTO_ETHERNET;
+#endif
+
 	if (flow->ingress_vlan.h_vlan_TCI) {
-		key->eth.tci = htons(flow->ingress_vlan.h_vlan_TCI | VLAN_TAG_PRESENT);
+		OVSMGR_KEY_VLAN_TCI(key) = htons(flow->ingress_vlan.h_vlan_TCI | VLAN_TAG_PRESENT);
 	}
 
 	if (flow->tuple.ip_version == 4) {
@@ -1162,18 +1178,25 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 		 * Fill TCI in key, OVS datapath expects VLAN_TAG_PRESENT
 		 * to be set in TCI.
 		 */
-		key.eth.tci = htons(flow->ingress_vlan.h_vlan_TCI) | VLAN_TAG_PRESENT;
+		OVSMGR_KEY_VLAN_TCI(&key) = htons(flow->ingress_vlan.h_vlan_TCI) | VLAN_TAG_PRESENT;
 	} else if (skb && skb_vlan_tag_present(skb)) {
 		/*
 		 * Read VLAN tag from skb
 		 * VLAN_TAG_PRESENT is set by kernel in skb, fill TCI in key.
 		 */
-		key.eth.tci = htons(skb->vlan_tci);
+		OVSMGR_KEY_VLAN_TCI(&key) = htons(skb->vlan_tci);
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 5, 0))
+		key.eth.vlan.tpid = htons(ETH_P_8021Q);
+		OVSMGR_KEY_VLAN_TCI(&key) |= htons(VLAN_TAG_PRESENT);
+#endif
+
 		ovi->ingress[0].h_vlan_TCI = skb_vlan_tag_get(skb);
 		ovi->ingress[0].h_vlan_encapsulated_proto = ntohs(skb->vlan_proto);
 		ovsmgr_info("Ingress VLAN : id = %x:%x\n",
 				ovi->ingress[0].h_vlan_encapsulated_proto,
 				ovi->ingress[0].h_vlan_TCI);
+
 		status = OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
 	}
 

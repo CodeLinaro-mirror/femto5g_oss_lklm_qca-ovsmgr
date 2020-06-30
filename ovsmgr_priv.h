@@ -20,6 +20,8 @@
 #ifndef __OVSMGR_PRIV__H
 #define __OVSMGR_PRIV__H
 
+#include <linux/version.h>
+
 #define OVSMGR_DEBUG_LVL_ERROR 1	/* Turn on debug for an error. */
 #define OVSMGR_DEBUG_LVL_WARN 2		/* Turn on debug for a warning. */
 #define OVSMGR_DEBUG_LVL_INFO 3		/* Turn on debug for information. */
@@ -69,6 +71,17 @@
 #define ovsmgr_warn(s, ...)
 #endif
 #endif /* !CONFIG_DYNAMIC_DEBUG */
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
+#define OVSMGR_KEY_VLAN_TCI(key) (key)->eth.tci
+#else
+#define OVSMGR_KEY_VLAN_TCI(key) (key)->eth.vlan.tci
+#define OVSMGR_KEY_CVLAN_TCI(key) (key)->eth.cvlan.tci
+#endif
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+#define VLAN_TAG_PRESENT VLAN_CFI_MASK
+#endif
 
 /*
  * ovsmgr_stats
