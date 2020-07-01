@@ -78,13 +78,13 @@ int ovsmgr_dp_hook_register(struct ovsmgr_dp_hook_ops *ops)
 		 * Allow only IGMP/ICMPV6 (MLD) packets in pre hook.
 		 */
 		if ((ops->protocol != IPPROTO_IGMP) && (ops->protocol != IPPROTO_ICMPV6)) {
-			ovsmgr_warn("%p: Only IGMP/ICMPv6 packets will be forwarded in pre-flow hook\n", ops);
+			ovsmgr_warn("%px: Only IGMP/ICMPv6 packets will be forwarded in pre-flow hook\n", ops);
 			return -EINVAL;
 		}
 	case OVSMGR_DP_HOOK_POST_FLOW_PROC:
 		break;
 	default:
-		ovsmgr_warn("%p: Invalid hook number\n", ops);
+		ovsmgr_warn("%px: Invalid hook number\n", ops);
 		return -EINVAL;
 	}
 

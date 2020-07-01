@@ -44,14 +44,14 @@ static void ovsmgr_debugfs_dp_info_show(struct ovsmgr_dp *nod, struct seq_file *
 	struct ovsmgr_dp_port *nodp;
 
 	seq_printf(m, "Datapath Dev : %s \n", nod->dev->name);
-	seq_printf(m, "datapath instance : %p\n", nod->dp);
+	seq_printf(m, "datapath instance : %px\n", nod->dp);
 	seq_printf(m, "Statistics:\n");
 
 	list_for_each_entry(nodp, &nod->port_list, node) {
 		seq_printf(m, "Port :\n");
 		seq_printf(m, "\tdevice: %s\n", nodp->dev->name);
 		seq_printf(m, "\tMaster device: %s\n", nodp->master_dev->name);
-		seq_printf(m, "\tinstance : %p\n", nodp->vport);
+		seq_printf(m, "\tinstance : %px\n", nodp->vport);
 		seq_printf(m, "\tport number : %d\n", nodp->vport_num);
 		seq_printf(m, "\tport type : %s\n", port_type[nodp->vport_type]);
 	}

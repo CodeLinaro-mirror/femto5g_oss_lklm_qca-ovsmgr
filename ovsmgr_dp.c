@@ -364,7 +364,7 @@ static struct net_device *ovsmgr_dp_mcast_port_dev_find(struct ovsmgr_dp *nod,
 		dev = ovs_accel_egress_dev_find(nod->dp, &key, skb);
 		if (dev) {
 			read_unlock(&ovsmgr_ctx.lock);
-			ovsmgr_info("%p: Found the egress interface for this flow, returning ingress port: %s\n",
+			ovsmgr_info("%px: Found the egress interface for this flow, returning ingress port: %s\n",
 					nod, p->dev->name);
 			return p->dev;
 		}
@@ -402,7 +402,7 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 	case IPPROTO_UDP:
 		break;
 	default:
-		ovsmgr_warn("%p: IP protocol is not supported, proto=%d\n", sf, key->ip.proto);
+		ovsmgr_warn("%px: IP protocol is not supported, proto=%d\n", sf, key->ip.proto);
 		return false;
 	}
 
@@ -416,14 +416,14 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 	nod = ovsmgr_dp_find_by_port(port_num);
 	if (!nod) {
 		read_unlock(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: datapath instance is not found, ingress port_num = %d\n", sf, port_num);
+		ovsmgr_warn("%px: datapath instance is not found, ingress port_num = %d\n", sf, port_num);
 		return false;
 	}
 
 	nodp = ovsmgr_dp_port_find_by_num(nod, port_num);
 	if (!nodp) {
 		read_unlock(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: datapath port instance is not found, ingress port_num = %d\n", sf, port_num);
+		ovsmgr_warn("%px: datapath port instance is not found, ingress port_num = %d\n", sf, port_num);
 		return false;
 	}
 
@@ -433,7 +433,7 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 	 */
 	if (nodp->vport_type == OVS_VPORT_TYPE_INTERNAL) {
 		read_unlock(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: ingress port(%d:%s): incoming routed flows not forwarded through hook.\n",
+		ovsmgr_warn("%px: ingress port(%d:%s): incoming routed flows not forwarded through hook.\n",
 				sf, port_num, nodp->dev->name);
 		return false;
 	}
@@ -457,13 +457,13 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 			nodp = ovsmgr_dp_port_find_by_num(nod, port_num);
 			if (!nodp) {
 				read_unlock(&ovsmgr_ctx.lock);
-				ovsmgr_warn("%p: datapath port instance is not found, port_num = %d\n", sf, port_num);
+				ovsmgr_warn("%px: datapath port instance is not found, port_num = %d\n", sf, port_num);
 				return false;
 			}
 
 			if (nodp->vport_type == OVS_VPORT_TYPE_INTERNAL) {
 				read_unlock(&ovsmgr_ctx.lock);
-				ovsmgr_warn("%p: output port(%d:%s): egress routed flows not forwarded through hook.\n",
+				ovsmgr_warn("%px: output port(%d:%s): egress routed flows not forwarded through hook.\n",
 						sf, port_num, nodp->dev->name);
 				return false;
 			}
@@ -476,7 +476,7 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 		case OVS_ACTION_ATTR_CT:
 		     break;
 		default:
-		     ovsmgr_warn("%p: Action is not supported, action=%x\n", sf, nla_type(a));
+		     ovsmgr_warn("%px: Action is not supported, action=%x\n", sf, nla_type(a));
 		     return false;
 		}
 	}
@@ -487,7 +487,7 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 	 * to find the egress for destination port.
 	 */
 	if ((egress_cnt > 1) && (skb->pkt_type != PACKET_MULTICAST)) {
-		ovsmgr_warn("%p: Not multicast packet :egress > 1, type = %d, egress_cnt = %d\n",
+		ovsmgr_warn("%px: Not multicast packet :egress > 1, type = %d, egress_cnt = %d\n",
 				sf, skb->pkt_type, egress_cnt);
 		return false;
 	}
@@ -512,7 +512,7 @@ static int ovsmgr_dp_flow_first_egress_find(struct sw_flow *sf)
 
 	sfa = rcu_dereference(sf->sf_acts);
 	if (!sfa) {
-		ovsmgr_warn("%p: flow actions is null\n", sf);
+		ovsmgr_warn("%px: flow actions is null\n", sf);
 		return -EINVAL;
 	}
 
@@ -555,13 +555,13 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 
 	flow->indev = ovs_accel_dev_find(dp, key->phy.in_port);
 	if (!flow->indev) {
-		ovsmgr_warn("%p: Input device (indev) is NULL\n", sf);
+		ovsmgr_warn("%px: Input device (indev) is NULL\n", sf);
 		return -EINVAL;
 	}
 
 	flow->outdev = ovsmgr_dp_flow_egress_find(dp, sf);
 	if (!flow->outdev) {
-		ovsmgr_warn("%p: Output device (outdev) is NULL\n", sf);
+		ovsmgr_warn("%px: Output device (outdev) is NULL\n", sf);
 		return -EINVAL;
 	}
 
@@ -575,7 +575,7 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 		memcpy(&flow->tuple.ipv6, &key->ipv6.addr, sizeof(flow->tuple.ipv6));
 		flow->tuple.ip_version = 6;
 	} else {
-		ovsmgr_warn("%p: Eth type is not accelerated: %x\n", sf, htons(key->eth.type));
+		ovsmgr_warn("%px: Eth type is not accelerated: %x\n", sf, htons(key->eth.type));
 		return -EINVAL;
 	}
 
@@ -584,7 +584,7 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 	 */
 	if (key->eth.tci) {
 		flow->ingress_vlan.h_vlan_TCI = ntohs(key->eth.tci) & ~VLAN_TAG_PRESENT;
-		ovsmgr_info("%p: ingress VLAN tag is %X\n", sf, flow->ingress_vlan.h_vlan_TCI);
+		ovsmgr_info("%px: ingress VLAN tag is %X\n", sf, flow->ingress_vlan.h_vlan_TCI);
 	}
 
 	flow->tuple.src_port = key->tp.src;
@@ -640,7 +640,7 @@ static void ovsmgr_dp_pkt_process(void *dp, struct sk_buff *skb, struct sw_flow_
 		skb_push(skb, ETH_HLEN);
 
 		if (!hook_called) {
-			ovsmgr_warn("%p: Pre flow hook is not registered.\n", dp);
+			ovsmgr_warn("%px: Pre flow hook is not registered.\n", dp);
 		} else {
 			atomic64_inc(&ovsmgr_ctx.stats.pkts_fwd_pre_flow);
 		}
@@ -649,13 +649,13 @@ static void ovsmgr_dp_pkt_process(void *dp, struct sk_buff *skb, struct sw_flow_
 	}
 
 	if (!ovsmgr_dp_flow_can_accel(sf, key, sfa, skb)) {
-		ovsmgr_warn("%p: flow cannot be accelerated\n", skb);
+		ovsmgr_warn("%px: flow cannot be accelerated\n", skb);
 		return;
 	}
 
 	out = ovsmgr_dp_flow_egress_find(dp, sf);
 	if (unlikely(!out)) {
-		ovsmgr_warn("%p: egress interface is not found in flow rule - %p\n", skb, sf);
+		ovsmgr_warn("%px: egress interface is not found in flow rule - %px\n", skb, sf);
 		return;
 	}
 
@@ -680,7 +680,7 @@ static void ovsmgr_dp_pkt_process(void *dp, struct sk_buff *skb, struct sw_flow_
 	skb_push(skb, ETH_HLEN);
 
 	if (!hook_called) {
-		ovsmgr_warn("%p: Post flow hook is not registered.\n", dp);
+		ovsmgr_warn("%px: Post flow hook is not registered.\n", dp);
 	} else {
 		atomic64_inc(&ovsmgr_ctx.stats.pkts_fwd_post_flow);
 	}
@@ -708,14 +708,14 @@ static void ovsmgr_dp_port_vlan_notify(void *dp, struct ovsmgr_dp_flow *flow, in
 	nod = ovsmgr_dp_find(dp);
 	if (!nod) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: datapath instance is not found\n", dp);
+		ovsmgr_warn("%px: datapath instance is not found\n", dp);
 		return;
 	}
 
 	nodp = ovsmgr_dp_port_find_by_dev(nod, flow->indev);
 	if (!nodp) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Port is not found, dev = %s\n", dp, flow->indev->name);
+		ovsmgr_warn("%px: Port is not found, dev = %s\n", dp, flow->indev->name);
 		return;
 	}
 
@@ -778,7 +778,7 @@ static void ovsmgr_dp_flow_del(void *dp, struct sw_flow *sf)
 	struct ovsmgr_notifiers_info info;
 	struct ovsmgr_dp_flow flow;
 
-	ovsmgr_info("%p: flow del - %p\n", dp, sf);
+	ovsmgr_info("%px: flow del - %px\n", dp, sf);
 	ovsmgr_dp_flow_dump(sf);
 
 	if (!ovsmgr_dp_flow_get(dp, sf, &flow)) {
@@ -800,7 +800,7 @@ static void ovsmgr_dp_flow_set(void *dp, struct sw_flow *sf, struct sw_flow_acti
 	struct ovsmgr_notifiers_info info;
 	struct ovsmgr_dp_flow flow;
 
-	ovsmgr_info("%p: flow set - %p:%p\n", dp, sf, sfa);
+	ovsmgr_info("%px: flow set - %px:%px\n", dp, sf, sfa);
 	ovsmgr_dp_flow_dump(sf);
 
 	if (ovsmgr_dp_flow_get(dp, sf, &flow)) {
@@ -830,7 +830,7 @@ static void ovsmgr_dp_flow_add(void *dp, struct sw_flow *sf)
 	struct ovsmgr_notifiers_info info;
 	struct ovsmgr_dp_flow flow;
 
-	ovsmgr_info("%p: flow add - %p\n", dp, sf);
+	ovsmgr_info("%px: flow add - %px\n", dp, sf);
 	ovsmgr_dp_flow_dump(sf);
 
 	if (!ovsmgr_dp_flow_get(dp, sf, &flow)) {
@@ -856,20 +856,20 @@ static void ovsmgr_dp_port_del(void *dp, void *vp, struct net_device *dev)
 	struct net_device *master_dev;
 	bool is_vport_internal = false;
 
-	ovsmgr_info("%p:%p port deleting - dev = %s\n", dp, vp, dev->name);
+	ovsmgr_info("%px:%px port deleting - dev = %s\n", dp, vp, dev->name);
 
 	write_lock_bh(&ovsmgr_ctx.lock);
 	nod = ovsmgr_dp_find(dp);
 	if (!nod) {
 		write_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: datapath instance is not found\n", dp);
+		ovsmgr_warn("%px: datapath instance is not found\n", dp);
 		return;
 	}
 
 	nodp = ovsmgr_dp_port_find_by_dev(nod, dev);
 	if (!nodp) {
 		write_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Port is not found, dev = %s\n", dp, dev->name);
+		ovsmgr_warn("%px: Port is not found, dev = %s\n", dp, dev->name);
 		return;
 	}
 
@@ -918,20 +918,20 @@ static void ovsmgr_dp_port_add(void *dp, void *vp, int vp_num, enum ovs_vport_ty
 	struct net_device *master_dev = NULL;
 
 	if (!master) {
-		ovsmgr_info("%p: There is no master\n", dp);
+		ovsmgr_info("%px: There is no master\n", dp);
 	} else {
-		ovsmgr_info("%p: Master device name set: %s\n", dp, master);
+		ovsmgr_info("%px: Master device name set: %s\n", dp, master);
 		master_dev = __dev_get_by_name(&init_net, master);
 		if (!master_dev) {
-			ovsmgr_warn("%p: Master netdev not found\n", dp);
+			ovsmgr_warn("%px: Master netdev not found\n", dp);
 		}
 	}
 
-	ovsmgr_info("%p:%p new port - dev = %s\n", dp, vp, dev->name);
+	ovsmgr_info("%px:%px new port - dev = %s\n", dp, vp, dev->name);
 
 	nodp = kmalloc(sizeof(*nodp), GFP_KERNEL);
 	if (!nodp) {
-		ovsmgr_warn("%p: Memory allocation failed\n", dp);
+		ovsmgr_warn("%px: Memory allocation failed\n", dp);
 		return;
 	}
 
@@ -944,10 +944,10 @@ static void ovsmgr_dp_port_add(void *dp, void *vp, int vp_num, enum ovs_vport_ty
 	nodp->add_notified = false;
 	if (master) {
 		strlcpy(nodp->master_name, master, IFNAMSIZ);
-		ovsmgr_info("%p: Master device name set: %s\n", dp, master);
+		ovsmgr_info("%px: Master device name set: %s\n", dp, master);
 		master_dev = __dev_get_by_name(&init_net, master);
 		if (!master_dev) {
-			ovsmgr_warn("%p: Master netdev not found\n", dp);
+			ovsmgr_warn("%px: Master netdev not found\n", dp);
 		}
 	}
 
@@ -956,7 +956,7 @@ static void ovsmgr_dp_port_add(void *dp, void *vp, int vp_num, enum ovs_vport_ty
 	nod = ovsmgr_dp_find(dp);
 	if (!nod) {
 		write_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: datapath instance is not found\n", dp);
+		ovsmgr_warn("%px: datapath instance is not found\n", dp);
 		kfree(nodp);
 		return;
 	}
@@ -1003,13 +1003,13 @@ static void ovsmgr_dp_del(void *dp, struct net_device *dev)
 	struct ovsmgr_notifiers_info info;
 	struct ovsmgr_dp *nod;
 
-	ovsmgr_info("%p: datapath deleting - dev = %s\n", dp, dev->name);
+	ovsmgr_info("%px: datapath deleting - dev = %s\n", dp, dev->name);
 
 	write_lock_bh(&ovsmgr_ctx.lock);
 	nod = ovsmgr_dp_find(dp);
 	if (!nod) {
 		write_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: datapath instance is not found\n", dp);
+		ovsmgr_warn("%px: datapath instance is not found\n", dp);
 		return;
 	}
 
@@ -1030,11 +1030,11 @@ static void ovsmgr_dp_add(void *dp, struct net_device *dev)
 	struct ovsmgr_notifiers_info info;
 	struct ovsmgr_dp *new_dp;
 
-	ovsmgr_info("%p: new datapath - dev = %s\n", dp, dev->name);
+	ovsmgr_info("%px: new datapath - dev = %s\n", dp, dev->name);
 
 	new_dp = kmalloc(sizeof(*new_dp), GFP_KERNEL);
 	if (!new_dp) {
-		ovsmgr_warn("%p: failed to allocation memory\n", dp);
+		ovsmgr_warn("%px: failed to allocation memory\n", dp);
 		return;
 	}
 
@@ -1123,14 +1123,14 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	nod = ovsmgr_dp_find_by_dev(flow->indev);
 	if (unlikely(!nod)) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Couldn't find datapath instance for dev = %s\n", flow, flow->indev->name);
+		ovsmgr_warn("%px: Couldn't find datapath instance for dev = %s\n", flow, flow->indev->name);
 		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 	}
 
 	in_port = ovsmgr_dp_port_find_by_dev(nod, flow->indev);
 	if (!in_port) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: input datapath port instance is not found for dev = %s\n",
+		ovsmgr_warn("%px: input datapath port instance is not found for dev = %s\n",
 				nod, flow->indev->name);
 		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 	}
@@ -1138,7 +1138,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	out_port = ovsmgr_dp_port_find_by_dev(nod, flow->outdev);
 	if (!out_port) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: output datapath port instance is not found for dev = %s\n",
+		ovsmgr_warn("%px: output datapath port instance is not found for dev = %s\n",
 				nod, flow->outdev->name);
 		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 	}
@@ -1179,7 +1179,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 
 	sf = ovs_accel_flow_find(nod->dp, &key);
 	if (!sf) {
-		ovsmgr_warn("%p:Couldn't find flow rule\n", flow);
+		ovsmgr_warn("%px:Couldn't find flow rule\n", flow);
 		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 	}
 
@@ -1197,7 +1197,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 		switch (nla_type(a)) {
 		case OVS_ACTION_ATTR_OUTPUT:
 			if (out_port_num == nla_get_u32(a)) {
-				ovsmgr_info("%p: Found egress port in flow rule: %d\n", flow, out_port_num);
+				ovsmgr_info("%px: Found egress port in flow rule: %d\n", flow, out_port_num);
 				found_egress = true;
 				if (status == OVSMGR_FLOW_STATUS_DENY_ACCEL)
 					status = OVSMGR_FLOW_STATUS_ALLOW_ACCEL;
@@ -1228,7 +1228,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			 * Allow only two VLAN headers
 			 */
 			if (vlan_index == 2) {
-				ovsmgr_info("%p: More than 2 VLAN headers, don't accelerate\n", flow);
+				ovsmgr_info("%px: More than 2 VLAN headers, don't accelerate\n", flow);
 				return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 			}
 
@@ -1288,7 +1288,7 @@ struct net_device *ovsmgr_dp_dev_get_master(struct net_device *dev)
 	nodp = ovsmgr_dp_port_find_by_dev(nod, dev);
 	if (!nodp) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: input datapath port instance is not found for dev = %s\n",
+		ovsmgr_warn("%px: input datapath port instance is not found for dev = %s\n",
 				nod, dev->name);
 		return NULL;
 	}
@@ -1319,7 +1319,7 @@ bool ovsmgr_dp_dev_is_master(struct net_device *dev)
 	nodp = ovsmgr_dp_port_find_by_dev(nod, dev);
 	if (!nodp) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: input datapath port instance is not found for dev = %s\n",
+		ovsmgr_warn("%px: input datapath port instance is not found for dev = %s\n",
 				nod, dev->name);
 		return false;
 	}
@@ -1343,7 +1343,7 @@ void ovsmgr_dp_bridge_interface_stats_update(struct net_device *dev,
 	struct pcpu_sw_netstats *ovs_stats;
 
 	if (!ovsmgr_dp_dev_is_master(dev)) {
-		ovsmgr_warn("%p: %s is not an OVS bridge device\n", dev, dev->name);
+		ovsmgr_warn("%px: %s is not an OVS bridge device\n", dev, dev->name);
 		return;
 	}
 
@@ -1380,14 +1380,14 @@ void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_f
 	nod = ovsmgr_dp_find_by_dev(flow->indev);
 	if (unlikely(!nod)) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Couldn't find datapath instance for dev = %s\n", flow, flow->indev->name);
+		ovsmgr_warn("%px: Couldn't find datapath instance for dev = %s\n", flow, flow->indev->name);
 		return;
 	}
 
 	in_port = ovsmgr_dp_port_find_by_dev(nod, flow->indev);
 	if (!in_port) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: input datapath port instance is not found for dev = %s\n",
+		ovsmgr_warn("%px: input datapath port instance is not found for dev = %s\n",
 				nod, flow->indev->name);
 		return;
 	}
@@ -1395,7 +1395,7 @@ void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_f
 	out_port = ovsmgr_dp_port_find_by_dev(nod, flow->outdev);
 	if (!out_port) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: output datapath port instance is not found for dev = %s\n",
+		ovsmgr_warn("%px: output datapath port instance is not found for dev = %s\n",
 				nod, flow->outdev->name);
 		return;
 	}
@@ -1406,7 +1406,7 @@ void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_f
 
 	ovsmgr_dp_flow_key_fill(flow, in_port_num, &key);
 	if (ovs_accel_flow_stats_update(nod->dp, out_vport, &key, stats->pkts, stats->bytes)) {
-		ovsmgr_warn("%p: Couldnt update statistics\n", nod->dp);
+		ovsmgr_warn("%px: Couldnt update statistics\n", nod->dp);
 	}
 }
 
@@ -1427,20 +1427,20 @@ struct net_device *ovsmgr_dp_port_dev_find(struct sk_buff *skb,
 	nod = ovsmgr_dp_find_by_dev(dev);
 	if (!nod) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Couldn't find datapath instance, dev = %s\n", skb, dev->name);
+		ovsmgr_warn("%px: Couldn't find datapath instance, dev = %s\n", skb, dev->name);
 		return NULL;
 	}
 
 	nodp = ovsmgr_dp_port_find_by_dev(nod, dev);
 	if (!nodp) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Couldn't find datapath port instance, dev = %s\n", skb, dev->name);
+		ovsmgr_warn("%px: Couldn't find datapath port instance, dev = %s\n", skb, dev->name);
 		return NULL;
 	}
 
 	if (nodp->vport_type != OVS_VPORT_TYPE_INTERNAL) {
 		read_unlock_bh(&ovsmgr_ctx.lock);
-		ovsmgr_warn("%p: Interface type is not internal, dev = %s\n", skb, dev->name);
+		ovsmgr_warn("%px: Interface type is not internal, dev = %s\n", skb, dev->name);
 		return NULL;
 	}
 
