@@ -387,6 +387,100 @@ static struct net_device *ovsmgr_dp_mcast_port_dev_find(struct ovsmgr_dp *nod,
 }
 
 /*
+ * ovsmgr_dp_is_ipv6_mask_nonzero()
+ *	Return true if ip_addr is non-zero
+ */
+static inline bool ovsmgr_dp_is_ipv6_mask_nonzero(const uint32_t ip_addr[4])
+{
+	return !!(ip_addr[0] | ip_addr[1] | ip_addr[2] | ip_addr[3]);
+}
+
+/*
+ * ovsmgr_dp_action_set_mask_get_dscp()
+ *	Return DSCP value configured in flow rule
+ */
+static int ovsmgr_dp_action_set_mask_get_dscp(struct sw_flow_key *key, const struct nlattr *a)
+{
+	switch (nla_type(a)) {
+	case OVS_KEY_ATTR_IPV4: {
+		const struct ovs_key_ipv4 *key = nla_data(a);
+		const struct ovs_key_ipv4 *mask = ((struct ovs_key_ipv4 *)nla_data(a) + 1); /* mask starts after key */
+
+		if (mask->ipv4_tos) {
+			ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n", key, mask->ipv4_tos, key->ipv4_tos);
+			return key->ipv4_tos;
+		}
+
+		break;
+	}
+	case OVS_KEY_ATTR_IPV6: {
+		const struct ovs_key_ipv6 *key = nla_data(a);
+		const struct ovs_key_ipv6 *mask = ((struct ovs_key_ipv6*)nla_data(a) + 1); /* mask starts after key */
+
+		if (mask->ipv6_tclass) {
+			ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n",
+					key, mask->ipv6_tclass,  key->ipv6_tclass);
+			return key->ipv6_tclass;
+		}
+		break;
+
+	}
+	}
+
+	return OVSMGR_INVALID_DSCP;
+}
+
+/*
+ * ovsmgr_dp_flow_can_set_mask_accel()
+ *	Validate flow and actions and see if flow can be accelerated
+ */
+static bool ovsmgr_dp_flow_can_set_mask_accel(struct sw_flow_key *key, const struct nlattr *a)
+{
+	switch (nla_type(a)) {
+	case OVS_KEY_ATTR_PRIORITY:
+	case OVS_KEY_ATTR_SKB_MARK:
+		return true;
+	case OVS_KEY_ATTR_IPV4: {
+		    const struct ovs_key_ipv4 *key = nla_data(a);
+		    const struct ovs_key_ipv4 *mask = ((struct ovs_key_ipv4 *)nla_data(a) + 1); /* mask starts after key */
+
+		    if (mask->ipv4_src | mask->ipv4_dst | mask->ipv4_ttl) {
+			    return false;
+		    }
+
+		    if (mask->ipv4_tos) {
+			ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n", key, mask->ipv4_tos, key->ipv4_tos);
+			return true;
+		    }
+
+		    break;
+	}
+	case OVS_KEY_ATTR_IPV6: {
+		    const struct ovs_key_ipv6 *key = nla_data(a);
+		    const struct ovs_key_ipv6 *mask = ((struct ovs_key_ipv6*)nla_data(a) + 1); /* mask starts after key */
+
+		    if (ovsmgr_dp_is_ipv6_mask_nonzero(mask->ipv6_src) ||
+			ovsmgr_dp_is_ipv6_mask_nonzero(mask->ipv6_dst) ||
+			mask->ipv6_label || mask->ipv6_hlimit) {
+			    return false;
+		    }
+
+		    if (mask->ipv6_tclass) {
+			    ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n",
+					    key, mask->ipv6_tclass,  key->ipv6_tclass);
+			    return true;
+		    }
+
+		    break;
+	}
+	default:
+		return false;
+	}
+
+	return false;
+}
+
+/*
  * ovsmgr_dp_flow_can_accel()
  *	Validate flow and actions and see if flow can be accelerated
  */
@@ -487,6 +581,15 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 		case OVS_ACTION_ATTR_POP_VLAN:
 		case OVS_ACTION_ATTR_CT:
 		     break;
+		case OVS_ACTION_ATTR_SET_MASKED:
+		case OVS_ACTION_ATTR_SET_TO_MASKED: {
+		     ovsmgr_info("%px: Action is SET_MASKED/SET_TO_MASKED: %d\n", sf, nla_type(a));
+		     if (!ovsmgr_dp_flow_can_set_mask_accel(&sf->key, nla_data(a))) {
+			     return false;
+		     }
+
+		     break;
+		}
 		default:
 		     ovsmgr_warn("%px: Action is not supported, action=%x\n", sf, nla_type(a));
 		     return false;
@@ -676,7 +779,7 @@ static void ovsmgr_dp_pkt_process(void *dp, struct sk_buff *skb, struct sw_flow_
 	 */
 	hook_called = false;
 	OVSMGR_OVS_CB(skb)->flow = sf;
-	OVSMGR_OVS_CB(skb)->ovs_sig = OVS_SIGNATURE;
+	OVSMGR_OVS_CB(skb)->ovs_sig = OVSMGR_SKB_SIGNATURE;
 
 	skb_pull(skb, ETH_HLEN);
 	list_for_each_entry(ops, &ovsmgr_ctx.dp_hooks, list) {
@@ -1121,7 +1224,7 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
  *	Find OVS flow rule from MAC address and update VLAN information
  */
 enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_device *br_dev,
-							struct sw_flow_key *key, struct ovsmgr_vlan_info *ovi)
+							struct sw_flow_key *key, struct ovsmgr_flow_info *ofi)
 {
 	struct sw_flow_key *sfk;
 	struct sw_flow *sf;
@@ -1150,11 +1253,11 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_devi
 	 */
 	sfk = &sf->key;
 	if (OVSMGR_KEY_VLAN_TCI(sfk)) {
-		ovi->egress[0].h_vlan_TCI = ntohs(OVSMGR_KEY_VLAN_TCI(sfk)) & ~VLAN_TAG_PRESENT;
-		ovi->egress[0].h_vlan_encapsulated_proto = ETH_P_8021Q;
+		ofi->egress[0].h_vlan_TCI = ntohs(OVSMGR_KEY_VLAN_TCI(sfk)) & ~VLAN_TAG_PRESENT;
+		ofi->egress[0].h_vlan_encapsulated_proto = ETH_P_8021Q;
 		ovsmgr_info("Egress VLAN : id = %x:%x\n",
-				ovi->egress[0].h_vlan_encapsulated_proto,
-				ovi->egress[0].h_vlan_TCI);
+				ofi->egress[0].h_vlan_encapsulated_proto,
+				ofi->egress[0].h_vlan_TCI);
 		return OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
 	}
 
@@ -1166,7 +1269,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_devi
  *	Fill key from flow and in_port
  */
 enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
-						     struct sk_buff *skb, struct ovsmgr_vlan_info *ovi)
+						     struct sk_buff *skb, struct ovsmgr_flow_info *ofi)
 {
 	struct ovsmgr_dp_port *in_port, *out_port;
 	struct sw_flow_actions *acts;
@@ -1217,7 +1320,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	if (flow->ingress_vlan.h_vlan_TCI) {
 		/*
 		 * If ingress vlan is set then there is no need to update
-		 * ovi->ingress, caller is already aware that there is
+		 * ofi->ingress, caller is already aware that there is
 		 * ingress VLAN header.
 		 * This case is valid for multicast flow when there is an
 		 * egress list update.
@@ -1237,11 +1340,11 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 		OVSMGR_KEY_VLAN_TCI(&key) |= htons(VLAN_TAG_PRESENT);
 #endif
 
-		ovi->ingress[0].h_vlan_TCI = skb_vlan_tag_get(skb);
-		ovi->ingress[0].h_vlan_encapsulated_proto = ntohs(skb->vlan_proto);
+		ofi->ingress[0].h_vlan_TCI = skb_vlan_tag_get(skb);
+		ofi->ingress[0].h_vlan_encapsulated_proto = ntohs(skb->vlan_proto);
 		ovsmgr_info("Ingress VLAN : id = %x:%x\n",
-				ovi->ingress[0].h_vlan_encapsulated_proto,
-				ovi->ingress[0].h_vlan_TCI);
+				ofi->ingress[0].h_vlan_encapsulated_proto,
+				ofi->ingress[0].h_vlan_TCI);
 
 		status = OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
 	}
@@ -1260,7 +1363,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 		}
 
-		return ovsmgr_dp_flow_info_get_by_mac(nod->dp, flow->indev, &key, ovi);
+		return ovsmgr_dp_flow_info_get_by_mac(nod->dp, flow->indev, &key, ofi);
 	}
 
 	rcu_read_lock();
@@ -1292,10 +1395,9 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			}
 
 			vlan_index--;
-			ovi->egress[vlan_index].h_vlan_TCI = 0;
-			ovi->egress[vlan_index].h_vlan_encapsulated_proto = 0;
+			ofi->egress[vlan_index].h_vlan_TCI = 0;
+			ofi->egress[vlan_index].h_vlan_encapsulated_proto = 0;
 			break;
-
 		case OVS_ACTION_ATTR_PUSH_VLAN: {
 			const struct ovs_action_push_vlan *vlan;
 
@@ -1312,14 +1414,19 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 				return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 			}
 
-			ovi->egress[vlan_index].h_vlan_TCI = ntohs(vlan->vlan_tci) & ~VLAN_TAG_PRESENT;
-			ovi->egress[vlan_index].h_vlan_encapsulated_proto = ntohs(vlan->vlan_tpid);
+			ofi->egress[vlan_index].h_vlan_TCI = ntohs(vlan->vlan_tci) & ~VLAN_TAG_PRESENT;
+			ofi->egress[vlan_index].h_vlan_encapsulated_proto = ntohs(vlan->vlan_tpid);
 			vlan_index++;
 			break;
 		}
-
 		case OVS_ACTION_ATTR_POP_VLAN:
 			break;
+		case OVS_ACTION_ATTR_SET_MASKED:
+		case OVS_ACTION_ATTR_SET_TO_MASKED: {
+			ofi->dscp = ovsmgr_dp_action_set_mask_get_dscp(&sf->key, nla_data(a));
+			ovsmgr_info("%px: DSCP = %x\n", sf, ofi->dscp);
+			break;
+		}
 		}
 
 		/*
