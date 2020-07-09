@@ -47,7 +47,9 @@
 /*
  * Signature to validate if skb->cb is populated by OVS manager
  */
-#define OVS_SIGNATURE 0xAEAD1246
+#define OVSMGR_SKB_SIGNATURE 0xAEAD1246
+
+#define OVSMGR_INVALID_DSCP 0xFFFFFFFF
 
 enum ovsmgr_flow_status {
 	OVSMGR_FLOW_STATUS_ALLOW_ACCEL,		/* Allow the acceleration of the flow, no VLAN operation */
@@ -133,13 +135,15 @@ struct ovsmgr_dp_flow_stats {
 };
 
 /*
- * ovsmgr_vlan_info
- *	VLAN information for the given flow.
+ * ovsmgr_flow_info
+ *	OVS Flow information for the given key.
  *	ingress[0]/egress[0] represents inner VLAN header details
  *	ingress[1]/egress[1] represents outer VLAN header details
  *	0 value represents no vlan operations required
+ *	dscp contains DSCP to be marked for given flow key.
  */
-struct ovsmgr_vlan_info {
+struct ovsmgr_flow_info {
+	uint32_t dscp;			/* DSCP mark */
 	struct vlan_hdr ingress[2];	/* Ingress VLAN details */
 	struct vlan_hdr egress[2];	/* Egress VLAN details */
 };
@@ -187,7 +191,7 @@ void ovsmgr_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_flow
 struct net_device *ovsmgr_port_find(struct sk_buff *skb, struct net_device *dev, struct ovsmgr_dp_flow *flow);
 struct net_device *ovsmgr_port_find_by_mac(struct sk_buff *skb, struct net_device *dev, struct ovsmgr_dp_flow *flow);
 enum ovsmgr_flow_status ovsmgr_flow_info_get(struct ovsmgr_dp_flow *flow,
-					      struct sk_buff *skb, struct ovsmgr_vlan_info *ovi);
+					      struct sk_buff *skb, struct ovsmgr_flow_info *ofi);
 struct net_device *ovsmgr_dev_get_master(struct net_device *dev);
 bool ovsmgr_is_ovs_master(struct net_device *dev);
 
