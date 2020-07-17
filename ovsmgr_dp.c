@@ -347,8 +347,8 @@ static struct net_device *ovsmgr_dp_mcast_port_dev_find(struct ovsmgr_dp *nod,
 		key.eth.type = htons(ETH_P_IPV6);
 	}
 
-	key.tp.src = htons(flow->tuple.dst_port);
-	key.tp.dst = htons(flow->tuple.src_port);
+	key.tp.src = flow->tuple.dst_port;
+	key.tp.dst = flow->tuple.src_port;
 	key.ip.proto = flow->tuple.protocol;
 
 	read_lock(&ovsmgr_ctx.lock);
@@ -1092,8 +1092,8 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 		key->eth.type = htons(ETH_P_IPV6);
 	}
 
-	key->tp.src = htons(flow->tuple.src_port);
-	key->tp.dst = htons(flow->tuple.dst_port);
+	key->tp.src = flow->tuple.src_port;
+	key->tp.dst = flow->tuple.dst_port;
 	key->ip.proto = flow->tuple.protocol;
 
 	ovsmgr_dp_flow_key_dump(key);
