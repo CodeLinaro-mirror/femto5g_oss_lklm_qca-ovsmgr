@@ -346,21 +346,21 @@ static struct net_device *ovsmgr_dp_mcast_port_dev_find(struct ovsmgr_dp *nod,
 	 * Create a originate flow key
 	 */
 	memset(&key, 0, sizeof(key));
-	ether_addr_copy(key.eth.src, flow->dmac);
-	ether_addr_copy(key.eth.dst, flow->smac);
+	ether_addr_copy(key.eth.src, flow->smac);
+	ether_addr_copy(key.eth.dst, flow->dmac);
 
 	if (flow->tuple.ip_version == 4) {
-		key.ipv4.addr.src = flow->tuple.ipv4.dst;
-		key.ipv4.addr.dst = flow->tuple.ipv4.src;
+		key.ipv4.addr.src = flow->tuple.ipv4.src;
+		key.ipv4.addr.dst = flow->tuple.ipv4.dst;
 		key.eth.type = htons(ETH_P_IP);
 	} else {
-		memcpy(&key.ipv6.addr.src, &flow->tuple.ipv6.dst, sizeof(key.ipv6.addr.dst));
-		memcpy(&key.ipv6.addr.dst, &flow->tuple.ipv6.src, sizeof(key.ipv6.addr.src));
+		memcpy(&key.ipv6.addr.src, &flow->tuple.ipv6.src, sizeof(key.ipv6.addr.src));
+		memcpy(&key.ipv6.addr.dst, &flow->tuple.ipv6.dst, sizeof(key.ipv6.addr.dst));
 		key.eth.type = htons(ETH_P_IPV6);
 	}
 
-	key.tp.src = flow->tuple.dst_port;
-	key.tp.dst = flow->tuple.src_port;
+	key.tp.src = flow->tuple.src_port;
+	key.tp.dst = flow->tuple.dst_port;
 	key.ip.proto = flow->tuple.protocol;
 
 	read_lock(&ovsmgr_ctx.lock);
@@ -1604,7 +1604,7 @@ struct net_device *ovsmgr_dp_port_dev_find(struct sk_buff *skb,
 	 * Multicast address requires finding the ingress interface through all
 	 * bridge ports
 	 */
-	if (is_multicast_ether_addr(flow->smac)) {
+	if (is_multicast_ether_addr(flow->dmac)) {
 		return ovsmgr_dp_mcast_port_dev_find(nod, nodp, flow, skb);
 	}
 
