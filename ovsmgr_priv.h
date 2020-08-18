@@ -153,6 +153,8 @@ void ovsmgr_dp_bridge_interface_stats_update(struct net_device *dev,
 void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_flow_stats *stats);
 struct net_device *ovsmgr_dp_port_dev_find(struct sk_buff *skb,
 					       struct net_device *dev, struct ovsmgr_dp_flow *flow);
+struct net_device *ovsmgr_dp_port_dev_find_by_mac(struct sk_buff *skb, struct net_device *dev,
+							struct ovsmgr_dp_flow *flow);
 struct net_device *ovsmgr_dp_dev_get_master(struct net_device *dev);
 bool ovsmgr_dp_dev_is_master(struct net_device *dev);
 enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,

@@ -172,6 +172,16 @@ struct net_device *ovsmgr_port_find(struct sk_buff *skb, struct net_device *dev,
 EXPORT_SYMBOL(ovsmgr_port_find);
 
 /*
+ * ovsmgr_port_find_by_mac()
+ *	Find datapath egress port using MAC address
+ */
+struct net_device *ovsmgr_port_find_by_mac(struct sk_buff *skb, struct net_device *dev, struct ovsmgr_dp_flow *flow)
+{
+	return ovsmgr_dp_port_dev_find_by_mac(skb, dev, flow);
+}
+EXPORT_SYMBOL(ovsmgr_port_find_by_mac);
+
+/*
  * ovsmgr_flow_info_get()
  *	Find datapath flow details using flow and skb
  */

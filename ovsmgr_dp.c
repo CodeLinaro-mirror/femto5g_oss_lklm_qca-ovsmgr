@@ -1115,6 +1115,52 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 	ovsmgr_dp_flow_key_dump(key);
 }
 
+
+/*
+ * ovsmgr_dp_flow_info_get_by_mac()
+ *	Find OVS flow rule from MAC address and update VLAN information
+ */
+enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_device *br_dev,
+							struct sw_flow_key *key, struct ovsmgr_vlan_info *ovi)
+{
+	struct sw_flow_key *sfk;
+	struct sw_flow *sf;
+
+	/*
+	 * Find datapath rule from bridge port to bridge interface (br_dev)
+	 * using MAC addresses. SMAC and DMAC in key represent packet direction from
+	 * br_dev to port, search flow in other direction.
+	 */
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
+	sf = ovs_accel_flow_find_by_mac(dp, br_dev, key->eth.dst, key->eth.src, key->eth.type);
+	if (!sf) {
+		ovsmgr_warn("%px: Couldn't find flow rule using dev = %s, SMAC:%pM, DMAC:%pM\n",
+				dp, br_dev->name, key->eth.dst, key->eth.src);
+		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	}
+#else
+	return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+#endif
+
+	/*
+	 * Flow is found and flow key has ingress packet details.
+	 * If the flow rule is expecting VLAN header then it is expected
+	 * that from br_dev packet should be transmitted with VLAN header.
+	 * Copy ingress VLAN header to egress VLAN in VLAN info.
+	 */
+	sfk = &sf->key;
+	if (OVSMGR_KEY_VLAN_TCI(sfk)) {
+		ovi->egress[0].h_vlan_TCI = ntohs(OVSMGR_KEY_VLAN_TCI(sfk)) & ~VLAN_TAG_PRESENT;
+		ovi->egress[0].h_vlan_encapsulated_proto = ETH_P_8021Q;
+		ovsmgr_info("Egress VLAN : id = %x:%x\n",
+				ovi->egress[0].h_vlan_encapsulated_proto,
+				ovi->egress[0].h_vlan_TCI);
+		return OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
+	}
+
+	return OVSMGR_FLOW_STATUS_ALLOW_ACCEL;
+}
+
 /*
  * ovsmgr_dp_flow_info_get()
  *	Fill key from flow and in_port
@@ -1200,10 +1246,21 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 		status = OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
 	}
 
+	/*
+	 * Find datapath rule with key.
+	 * If rule is not found and it is a routed flow, then find rule using
+	 * MAC addresses if the flow is not multicast.
+	 * For routed flows flow->indev is always OVS bridge interface.
+	 */
 	sf = ovs_accel_flow_find(nod->dp, &key);
 	if (!sf) {
-		ovsmgr_warn("%px:Couldn't find flow rule\n", flow);
-		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+		if (is_multicast_ether_addr(flow->smac) ||
+			is_multicast_ether_addr(flow->dmac) || !flow->is_routed) {
+			ovsmgr_warn("%px:Couldn't find flow rule \n", flow);
+			return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+		}
+
+		return ovsmgr_dp_flow_info_get_by_mac(nod->dp, flow->indev, &key, ovi);
 	}
 
 	rcu_read_lock();
@@ -1431,6 +1488,78 @@ void ovsmgr_dp_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_f
 	if (ovs_accel_flow_stats_update(nod->dp, out_vport, &key, stats->pkts, stats->bytes)) {
 		ovsmgr_warn("%px: Couldnt update statistics\n", nod->dp);
 	}
+}
+
+/*
+ * ovsmgr_dp_port_dev_find_by_mac()
+ *	Find egress datapath port, given skb, datapath interface (dev) and flow
+ */
+struct net_device *ovsmgr_dp_port_dev_find_by_mac(struct sk_buff *skb, struct net_device *dev,
+							struct ovsmgr_dp_flow *flow)
+{
+	struct ovsmgr_dp *nod;
+	struct ovsmgr_dp_port *nodp;
+	struct sw_flow *sf;
+	struct net_device *ovs_port;
+	void *dp;
+	uint16_t type;
+
+	read_lock_bh(&ovsmgr_ctx.lock);
+	nod = ovsmgr_dp_find_by_dev(dev);
+	if (!nod) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%px: Couldn't find datapath instance, dev = %s\n", skb, dev->name);
+		return NULL;
+	}
+
+	nodp = ovsmgr_dp_port_find_by_dev(nod, dev);
+	if (!nodp) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%px: Couldn't find datapath port instance, dev = %s\n", skb, dev->name);
+		return NULL;
+	}
+
+	if (nodp->vport_type != OVS_VPORT_TYPE_INTERNAL) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%px: Interface type is not internal, dev = %s\n", skb, dev->name);
+		return NULL;
+	}
+
+	dp = nod->dp;
+	read_unlock_bh(&ovsmgr_ctx.lock);
+
+	if (flow->tuple.ip_version == 4) {
+		type = htons(ETH_P_IP);
+	} else {
+		type = htons(ETH_P_IPV6);
+	}
+
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
+	sf = ovs_accel_flow_find_by_mac(dp, dev, flow->smac, flow->dmac, type);
+	if (!sf) {
+		ovsmgr_warn("%px: datapath flow is not found with SMAC: %pM, DMAC: %pM, dev = %s\n",
+				skb, flow->smac, flow->dmac, dev->name);
+		return NULL;
+	}
+#else
+	return NULL;
+#endif
+
+	/*
+	 * Find the dev by ingress port number
+	 */
+	read_lock_bh(&ovsmgr_ctx.lock);
+	nodp = ovsmgr_dp_port_find_by_num(nod, sf->key.phy.in_port);
+	if (!nodp) {
+		read_unlock_bh(&ovsmgr_ctx.lock);
+		ovsmgr_warn("%px: DP port is not found, port number: %d, dev = %s\n", skb, sf->key.phy.in_port, dev->name);
+		return NULL;
+	}
+
+	ovs_port = nodp->dev;
+	read_unlock_bh(&ovsmgr_ctx.lock);
+
+	return ovs_port;
 }
 
 /*
