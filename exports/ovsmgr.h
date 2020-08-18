@@ -185,6 +185,7 @@ void ovsmgr_bridge_interface_stats_update(struct net_device *dev,
 					  uint32_t tx_packets, uint32_t tx_bytes);
 void ovsmgr_flow_stats_update(struct ovsmgr_dp_flow *flow, struct ovsmgr_dp_flow_stats *stats);
 struct net_device *ovsmgr_port_find(struct sk_buff *skb, struct net_device *dev, struct ovsmgr_dp_flow *flow);
+struct net_device *ovsmgr_port_find_by_mac(struct sk_buff *skb, struct net_device *dev, struct ovsmgr_dp_flow *flow);
 enum ovsmgr_flow_status ovsmgr_flow_info_get(struct ovsmgr_dp_flow *flow,
 					      struct sk_buff *skb, struct ovsmgr_vlan_info *ovi);
 struct net_device *ovsmgr_dev_get_master(struct net_device *dev);
