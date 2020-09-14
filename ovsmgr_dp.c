@@ -657,16 +657,7 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 	memset(flow, 0, sizeof(*flow));
 
 	flow->indev = ovs_accel_dev_find(dp, key->phy.in_port);
-	if (!flow->indev) {
-		ovsmgr_warn("%p: Input device (indev) is NULL\n", sf);
-		return -EINVAL;
-	}
-
 	flow->outdev = ovsmgr_dp_flow_egress_find(dp, sf);
-	if (!flow->outdev) {
-		ovsmgr_warn("%p: Output device (outdev) is NULL\n", sf);
-		return -EINVAL;
-	}
 
 	ether_addr_copy(flow->smac, key->eth.src);
 	ether_addr_copy(flow->dmac, key->eth.dst);
@@ -693,6 +684,11 @@ static int ovsmgr_dp_flow_get(void *dp, struct sw_flow *sf, struct ovsmgr_dp_flo
 	flow->tuple.src_port = key->tp.src;
 	flow->tuple.dst_port = key->tp.dst;
 	flow->tuple.protocol = key->ip.proto;
+
+	if (!flow->outdev || !flow->indev) {
+		ovsmgr_warn("%px: Output device (outdev:%p) or (indev:%p) is NULL\n", sf, flow->outdev, flow->indev);
+		return -EINVAL;
+	}
 
 	return 0;
 }
@@ -895,6 +891,100 @@ static void ovsmgr_dp_flow_del(void *dp, struct sw_flow *sf)
 }
 
 /*
+ * ovsmgr_dp_flow_drop()
+ *	Check if flow (sf) is set to drop (old actions sfa) and notify delete.
+ */
+static inline void ovsmgr_dp_flow_drop(void *dp, struct sw_flow *sf, struct sw_flow_actions *old_sfa, struct ovsmgr_dp_flow *flow)
+{
+	struct sw_flow_actions *new_acts;
+	struct ovsmgr_notifiers_info info;
+	const struct nlattr *a;
+	int rem, port_num = -1;
+
+	if (!old_sfa) {
+		ovsmgr_info("%px: old_acts is NULL\n", dp);
+		return;
+	}
+
+	new_acts = ovsl_dereference(sf->sf_acts);
+	if (!new_acts) {
+		ovsmgr_info("%px: new_acts is NULL\n", dp);
+		return;
+	}
+
+	/*
+	 * Check if flow action is set to drop in datapath
+	 */
+	if (new_acts->actions_len) {
+		ovsmgr_info("%px: new_acts length is not 0\n", dp);
+		return;
+	}
+
+	ovsmgr_trace("%px: flow drop rule is added in datapath (indev=%s, outdev=%s)\n", dp,
+			flow->indev ? flow->indev->name : NULL,
+			flow->outdev ? flow->outdev->name : NULL);
+
+	/*
+	 * Validate flow, it is possible that the flow may not be accelerated.
+	 */
+	if (!flow->tuple.ip_version) {
+		ovsmgr_info("%px: flow->is not IPv6 or IPv4\n", dp);
+		return;
+	}
+
+	if (unlikely(!flow->indev)) {
+		ovsmgr_info("%px: flow->indev is NULL\n", dp);
+		return;
+	}
+
+	for (a = old_sfa->actions, rem = old_sfa->actions_len; rem > 0;
+	     a = nla_next(a, &rem)) {
+
+		switch (nla_type(a)) {
+		case OVS_ACTION_ATTR_OUTPUT:
+
+			/*
+			 * If the flow is multicast then output action can be many.
+			 *  port_num will hold the last output port.
+			 */
+			port_num = nla_get_u32(a);
+
+#if __has_attribute(__fallthrough__)
+	__attribute__((__fallthrough__));
+#endif
+
+		case OVS_ACTION_ATTR_PUSH_VLAN:
+		case OVS_ACTION_ATTR_POP_VLAN:
+		case OVS_ACTION_ATTR_CT:
+		case OVS_ACTION_ATTR_SET_MASKED:
+		case OVS_ACTION_ATTR_SET_TO_MASKED:
+			continue;
+
+		default:
+			ovsmgr_info("%px: flow was not accelerated, old action(%d)\n", dp, nla_type(a));
+			return;
+		}
+	}
+
+	if (port_num == -1) {
+		ovsmgr_info("%px: port number could not found for old flow\n", dp);
+		return;
+	}
+
+	flow->outdev = ovs_accel_dev_find(dp, port_num);
+	if (!flow->outdev) {
+		ovsmgr_info("%px: flow->outdev is NULL for portnum=%d\n", dp, port_num);
+		return;
+	}
+
+	ovsmgr_trace("%px: Flow is set to drop packets in datapath, sending delete notify (indev=%s, outdev=%s, port=%d)\n",
+					dp, flow->indev->name, flow->outdev->name, port_num);
+
+	info.flow = flow;
+	ovsmgr_notifiers_call(&info, OVSMGR_DP_FLOW_DEL);
+}
+
+/*
  * ovsmgr_dp_flow_set()
  *	Flow rule is modified
  */
@@ -906,8 +996,12 @@ static void ovsmgr_dp_flow_set(void *dp, struct sw_flow *sf, struct sw_flow_acti
 	ovsmgr_info("%p: flow set - %p:%p\n", dp, sf, sfa);
 	ovsmgr_dp_flow_dump(sf);
 
+	/*
+	 * Check if old rule got modified to a "drop" rule. If so, defunct the old
+	 * connection in Acceleration engine.
+	 */
 	if (ovsmgr_dp_flow_get(dp, sf, &flow)) {
-		return;
+		return ovsmgr_dp_flow_drop(dp, sf, sfa, &flow);
 	}
 
 	info.flow = &flow;
@@ -1201,7 +1295,6 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 
 	ovsmgr_dp_flow_key_dump(key);
 }
-
 
 /*
  * ovsmgr_dp_flow_info_get_by_mac()
