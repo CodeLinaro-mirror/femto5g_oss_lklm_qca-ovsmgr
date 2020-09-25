@@ -158,6 +158,6 @@ struct net_device *ovsmgr_dp_port_dev_find_by_mac(struct sk_buff *skb, struct ne
 struct net_device *ovsmgr_dp_dev_get_master(struct net_device *dev);
 bool ovsmgr_dp_dev_is_master(struct net_device *dev);
 enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
-						     struct sk_buff *skb, struct ovsmgr_vlan_info *ovi);
+						     struct sk_buff *skb, struct ovsmgr_flow_info *ofi);
 
 #endif /* __OVSMGR_PRIV__H */

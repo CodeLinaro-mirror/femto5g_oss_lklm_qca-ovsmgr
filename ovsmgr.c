@@ -186,9 +186,9 @@ EXPORT_SYMBOL(ovsmgr_port_find_by_mac);
  *	Find datapath flow details using flow and skb
  */
 enum ovsmgr_flow_status ovsmgr_flow_info_get(struct ovsmgr_dp_flow *flow,
-					      struct sk_buff *skb, struct ovsmgr_vlan_info *ovi)
+					      struct sk_buff *skb, struct ovsmgr_flow_info *ofi)
 {
-	return ovsmgr_dp_flow_info_get(flow, skb, ovi);
+	return ovsmgr_dp_flow_info_get(flow, skb, ofi);
 }
 EXPORT_SYMBOL(ovsmgr_flow_info_get);
 
