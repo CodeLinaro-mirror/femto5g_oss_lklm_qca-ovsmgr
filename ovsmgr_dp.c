@@ -1320,22 +1320,17 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
  * ovsmgr_dp_flow_info_get_by_mac()
  *	Find OVS flow rule from MAC address and update VLAN information
  */
-enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_device *br_dev,
-							struct sw_flow_key *key, struct ovsmgr_flow_info *ofi)
+enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_device *indev, struct net_device *outdev,
+							u8 *src, u8 *dst, __be16 type, struct ovsmgr_flow_info *ofi)
 {
 	struct sw_flow_key *sfk;
 	struct sw_flow *sf;
 
-	/*
-	 * Find datapath rule from bridge port to bridge interface (br_dev)
-	 * using MAC addresses. SMAC and DMAC in key represent packet direction from
-	 * br_dev to port, search flow in other direction.
-	 */
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
-	sf = ovs_accel_flow_find_by_mac(dp, br_dev, key->eth.dst, key->eth.src, key->eth.type);
+	sf = ovs_accel_flow_find_by_mac(dp, indev, outdev, src, dst, type);
 	if (!sf) {
-		ovsmgr_warn("%px: Couldn't find flow rule using dev = %s, SMAC:%pM, DMAC:%pM\n",
-				dp, br_dev->name, key->eth.dst, key->eth.src);
+		ovsmgr_warn("%px: Couldn't find flow rule using indev:%s, outdev:%s, SMAC:%pM, DMAC:%pM type:0x%x\n",
+				dp, indev ? indev->name:"NULL", outdev ? outdev->name:"NULL", src, dst, type);
 		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 	}
 #else
@@ -1345,7 +1340,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_devi
 	/*
 	 * Flow is found and flow key has ingress packet details.
 	 * If the flow rule is expecting VLAN header then it is expected
-	 * that from br_dev packet should be transmitted with VLAN header.
+	 * that from indev packet should be transmitted with VLAN header.
 	 * Copy ingress VLAN header to egress VLAN in VLAN info.
 	 */
 	sfk = &sf->key;
@@ -1379,6 +1374,8 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	int in_port_num, out_port_num;
 	int vlan_index = 0;
 	int rem;
+	uint64_t prev_action = OVS_ACTION_ATTR_UNSPEC;
+	bool pop_vlan = false;
 
 	read_lock_bh(&ovsmgr_ctx.lock);
 
@@ -1449,18 +1446,31 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	/*
 	 * Find datapath rule with key.
 	 * If rule is not found and it is a routed flow, then find rule using
-	 * MAC addresses if the flow is not multicast.
-	 * For routed flows flow->indev is always OVS bridge interface.
+	 * MAC addresses. For routed flows flow->indev is always OVS bridge interface.
 	 */
 	sf = ovs_accel_flow_find(nod->dp, &key);
 	if (!sf) {
-		if (is_multicast_ether_addr(flow->smac) ||
-			is_multicast_ether_addr(flow->dmac) || !flow->is_routed) {
+		if (!flow->is_routed) {
 			ovsmgr_warn("%px:Couldn't find flow rule \n", flow);
 			return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 		}
 
-		return ovsmgr_dp_flow_info_get_by_mac(nod->dp, flow->indev, &key, ofi);
+		/*
+		 * Multicast flows are always uni-directional, call
+		 * ovsmgr_dp_flow_info_get_by_mac() API with populated
+		 * source and destination mac address.
+		 */
+		if (is_multicast_ether_addr(flow->dmac)) {
+			return ovsmgr_dp_flow_info_get_by_mac(nod->dp, flow->indev, flow->outdev,
+					key.eth.src, key.eth.dst, key.eth.type, ofi);
+		}
+
+		/*
+		 * For unicast flows, we need to swap the source and dest mac address
+		 * as we are querying for the reverse direction.
+		 */
+		return ovsmgr_dp_flow_info_get_by_mac(nod->dp, flow->outdev, flow->indev, key.eth.dst,
+					key.eth.src, key.eth.type, ofi);
 	}
 
 	rcu_read_lock();
@@ -1484,16 +1494,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 				break;
 			}
 
-			/*
-			 * output port do not match, reset vlan parameters if they are set.
-			 */
-			if (!vlan_index) {
-				break;
-			}
-
-			vlan_index--;
-			ofi->egress[vlan_index].h_vlan_TCI = 0;
-			ofi->egress[vlan_index].h_vlan_encapsulated_proto = 0;
+			prev_action = OVS_ACTION_ATTR_OUTPUT;
 			break;
 		case OVS_ACTION_ATTR_PUSH_VLAN: {
 			const struct ovs_action_push_vlan *vlan;
@@ -1502,6 +1503,22 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			ovsmgr_info("Vlan details:\n");
 			ovsmgr_info("\tvlan_tpid = %x\n", vlan->vlan_tpid);
 			ovsmgr_info("\tvlan_tci = %x\n", vlan->vlan_tci & ~VLAN_TAG_PRESENT);
+
+			/*
+			 * Retain the VLAN information only for the below conditions,
+			 * 1. PUSH_VLAN is the first action
+			 * 2. Previous action was PUSH_VLAN
+			 *
+			 * Reset the VLAN information for all the other conditions.
+			 */
+			if ((prev_action != OVS_ACTION_ATTR_UNSPEC) &&
+					(prev_action != OVS_ACTION_ATTR_PUSH_VLAN)) {
+				vlan_index = 0;
+				ofi->egress[0].h_vlan_TCI = 0;
+				ofi->egress[0].h_vlan_encapsulated_proto = 0;
+				ofi->egress[1].h_vlan_TCI = 0;
+				ofi->egress[1].h_vlan_encapsulated_proto = 0;
+			}
 
 			/*
 			 * Allow only two VLAN headers
@@ -1514,12 +1531,20 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			ofi->egress[vlan_index].h_vlan_TCI = ntohs(vlan->vlan_tci) & ~VLAN_TAG_PRESENT;
 			ofi->egress[vlan_index].h_vlan_encapsulated_proto = ntohs(vlan->vlan_tpid);
 			vlan_index++;
+			prev_action = OVS_ACTION_ATTR_PUSH_VLAN;
 			break;
 		}
 		case OVS_ACTION_ATTR_POP_VLAN:
+			pop_vlan = true;
+			prev_action = OVS_ACTION_ATTR_POP_VLAN;
 			break;
 		case OVS_ACTION_ATTR_SET_MASKED:
+			prev_action = OVS_ACTION_ATTR_SET_MASKED;
+			ofi->dscp = ovsmgr_dp_action_set_mask_get_dscp(&sf->key, nla_data(a));
+			ovsmgr_info("%px: DSCP = %x\n", sf, ofi->dscp);
+			break;
 		case OVS_ACTION_ATTR_SET_TO_MASKED: {
+			prev_action = OVS_ACTION_ATTR_SET_TO_MASKED;
 			ofi->dscp = ovsmgr_dp_action_set_mask_get_dscp(&sf->key, nla_data(a));
 			ovsmgr_info("%px: DSCP = %x\n", sf, ofi->dscp);
 			break;
@@ -1534,18 +1559,28 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 		}
 	}
 
+	/*
+	 * Do not accelerate if flow->outdev is not part of output list
+	 */
+	if (!found_egress) {
+		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
+	}
+
 	switch (vlan_index) {
 	case 1: /* return single VLAN operation. */
 		return OVSMGR_FLOW_STATUS_ALLOW_VLAN_ACCEL;
 	case 2: /* return QinQ VLAN operation. */
 		return OVSMGR_FLOW_STATUS_ALLOW_VLAN_QINQ_ACCEL;
-	default:
-		/*
-		 * Do not accelerate if flow->outdev is not part of output list
-		 */
-		if (!found_egress) {
-			return OVSMGR_FLOW_STATUS_DENY_ACCEL;
-		}
+	}
+
+	/*
+	 * If there is no POP_VLAN action and
+	 * it is a bridge flow, then the egress and ingress
+	 * VLANs are same.
+	 */
+	if (!pop_vlan && !flow->is_routed) {
+		ofi->egress[0].h_vlan_TCI = ofi->ingress[0].h_vlan_TCI;
+		ofi->egress[0].h_vlan_encapsulated_proto = ofi->ingress[0].h_vlan_encapsulated_proto;
 	}
 
 	return status;
@@ -1739,7 +1774,7 @@ struct net_device *ovsmgr_dp_port_dev_find_by_mac(struct sk_buff *skb, struct ne
 	}
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
-	sf = ovs_accel_flow_find_by_mac(dp, dev, flow->smac, flow->dmac, type);
+	sf = ovs_accel_flow_find_by_mac(dp, NULL, dev, flow->smac, flow->dmac, type);
 	if (!sf) {
 		ovsmgr_warn("%px: datapath flow is not found with SMAC: %pM, DMAC: %pM, dev = %s\n",
 				skb, flow->smac, flow->dmac, dev->name);
