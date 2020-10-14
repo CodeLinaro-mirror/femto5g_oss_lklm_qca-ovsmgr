@@ -349,6 +349,10 @@ static struct net_device *ovsmgr_dp_mcast_port_dev_find(struct ovsmgr_dp *nod,
 	ether_addr_copy(key.eth.src, flow->smac);
 	ether_addr_copy(key.eth.dst, flow->dmac);
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0))
+	key.mac_proto = MAC_PROTO_ETHERNET;
+#endif
+
 	if (flow->tuple.ip_version == 4) {
 		key.ipv4.addr.src = flow->tuple.ipv4.src;
 		key.ipv4.addr.dst = flow->tuple.ipv4.dst;
@@ -1311,7 +1315,6 @@ static void ovsmgr_dp_flow_key_fill(struct ovsmgr_dp_flow *flow, int in_port, st
 
 	ovsmgr_dp_flow_key_dump(key);
 }
-
 
 /*
  * ovsmgr_dp_flow_info_get_by_mac()
