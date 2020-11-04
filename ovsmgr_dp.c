@@ -1327,7 +1327,12 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	 * If rule is not found and it is a routed flow, then find rule using
 	 * MAC addresses if the flow is not multicast.
 	 * For routed flows flow->indev is always OVS bridge interface.
+	 *
+	 * DSCP remarking action may not be configured.
+	 * Initialize DSCP value to invalid.
 	 */
+	ofi->dscp = OVSMGR_INVALID_DSCP;
+
 	sf = ovs_accel_flow_find(nod->dp, &key);
 	if (!sf) {
 		if (is_multicast_ether_addr(flow->smac) ||
