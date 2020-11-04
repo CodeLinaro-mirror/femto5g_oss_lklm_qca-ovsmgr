@@ -1447,7 +1447,12 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 	 * Find datapath rule with key.
 	 * If rule is not found and it is a routed flow, then find rule using
 	 * MAC addresses. For routed flows flow->indev is always OVS bridge interface.
+	 *
+	 * DSCP remarking action may not be configured.
+	 * Initialize DSCP value to invalid.
 	 */
+	ofi->dscp = OVSMGR_INVALID_DSCP;
+
 	sf = ovs_accel_flow_find(nod->dp, &key);
 	if (!sf) {
 		if (!flow->is_routed) {
@@ -1473,14 +1478,12 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 					key.eth.src, key.eth.type, ofi);
 	}
 
-	rcu_read_lock();
-
 	/*
 	 * Flow is found, find if VLAN operations are needed and check
 	 * if egress port is allowed.
 	 */
+	rcu_read_lock();
 	acts = rcu_dereference(sf->sf_acts);
-	rcu_read_unlock();
 
 	for (a = acts->actions, rem = acts->actions_len; rem > 0;
 	     a = nla_next(a, &rem)) {
@@ -1525,6 +1528,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			 */
 			if (vlan_index == 2) {
 				ovsmgr_info("%px: More than 2 VLAN headers, don't accelerate\n", flow);
+				rcu_read_unlock();
 				return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 			}
 
@@ -1558,6 +1562,7 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get(struct ovsmgr_dp_flow *flow,
 			break;
 		}
 	}
+	rcu_read_unlock();
 
 	/*
 	 * Do not accelerate if flow->outdev is not part of output list
