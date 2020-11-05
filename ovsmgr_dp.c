@@ -1326,16 +1326,12 @@ enum ovsmgr_flow_status ovsmgr_dp_flow_info_get_by_mac(void *dp, struct net_devi
 	struct sw_flow_key *sfk;
 	struct sw_flow *sf;
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
 	sf = ovs_accel_flow_find_by_mac(dp, indev, outdev, src, dst, type);
 	if (!sf) {
 		ovsmgr_warn("%px: Couldn't find flow rule using indev:%s, outdev:%s, SMAC:%pM, DMAC:%pM type:0x%x\n",
 				dp, indev ? indev->name:"NULL", outdev ? outdev->name:"NULL", src, dst, type);
 		return OVSMGR_FLOW_STATUS_DENY_ACCEL;
 	}
-#else
-	return OVSMGR_FLOW_STATUS_DENY_ACCEL;
-#endif
 
 	/*
 	 * Flow is found and flow key has ingress packet details.
@@ -1778,16 +1774,12 @@ struct net_device *ovsmgr_dp_port_dev_find_by_mac(struct sk_buff *skb, struct ne
 		type = htons(ETH_P_IPV6);
 	}
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))
 	sf = ovs_accel_flow_find_by_mac(dp, NULL, dev, flow->smac, flow->dmac, type);
 	if (!sf) {
 		ovsmgr_warn("%px: datapath flow is not found with SMAC: %pM, DMAC: %pM, dev = %s\n",
 				skb, flow->smac, flow->dmac, dev->name);
 		return NULL;
 	}
-#else
-	return NULL;
-#endif
 
 	/*
 	 * Find the dev by ingress port number
