@@ -400,6 +400,35 @@ static inline bool ovsmgr_dp_is_ipv6_mask_nonzero(const uint32_t ip_addr[4])
 }
 
 /*
+ * ovsmgr_dp_ipv6_mask_addr()
+ *	Calculate masked IPv6 address and copy in new_addr
+ */
+static inline void ovsmgr_dp_ipv6_mask_addr(const __be32 old_addr[4], const __be32 v6_addr[4],
+			   const __be32 v6_mask[4], __be32 new_addr[4])
+{
+	new_addr[0] = OVS_MASKED(old_addr[0], v6_addr[0], v6_mask[0]);
+	new_addr[1] = OVS_MASKED(old_addr[1], v6_addr[1], v6_mask[1]);
+	new_addr[2] = OVS_MASKED(old_addr[2], v6_addr[2], v6_mask[2]);
+	new_addr[3] = OVS_MASKED(old_addr[3], v6_addr[3], v6_mask[3]);
+}
+
+/*
+ * ovsmgr_dp_eth_mask_addr()
+ *	Calculate masked MAC address and copy in new_mac
+ */
+static inline void ovsmgr_dp_eth_mask_addr(const u8 *old_mac, const u8 *mac, const u8 *mac_mask, u8 *new_mac)
+{
+	u16 *nmac = (u16 *)new_mac;
+	const u16 *omac = (const u16 *)old_mac;
+	const u16 *tmp_mac = (const u16 *)mac;
+	const u16 *tmp_mask = (const u16 *)mac_mask;
+
+	nmac[0] = OVS_MASKED(omac[0], tmp_mac[0], tmp_mask[0]);
+	nmac[1] = OVS_MASKED(omac[1], tmp_mac[1], tmp_mask[1]);
+	nmac[2] = OVS_MASKED(omac[2], tmp_mac[2], tmp_mask[2]);
+}
+
+/*
  * ovsmgr_dp_action_set_mask_get_dscp()
  *	Return DSCP value configured in flow rule
  */
@@ -435,43 +464,239 @@ static int ovsmgr_dp_action_set_mask_get_dscp(struct sw_flow_key *key, const str
 }
 
 /*
+ * ovsmgr_dp_flow_can_eth_set_accel()
+ *	Validate Ethernet set actions and see if flow can be accelerated
+ */
+static bool ovsmgr_dp_flow_can_eth_set_accel(const struct ovs_key_ethernet *key, const struct ovs_key_ethernet *mask,
+						struct sk_buff *skb)
+{
+	struct ethhdr *eh;
+	u8 new_saddr[ETH_HLEN], new_daddr[ETH_HLEN];
+
+	eh = eth_hdr(skb);
+
+	ovsmgr_dp_eth_mask_addr(eh->h_source, key->eth_src, mask->eth_src, new_saddr);
+	ovsmgr_dp_eth_mask_addr(eh->h_dest, key->eth_dst, mask->eth_dst, new_daddr);
+	if (!ether_addr_equal(eh->h_source, new_saddr) ||
+	    !ether_addr_equal(eh->h_dest, new_daddr)) {
+		ovsmgr_trace("%px: Change Source/Dest MAC address SMAC: %pM->%pM, DMAC: %pM->%pM\n", key,
+				eh->h_source, new_saddr, eh->h_dest, new_daddr);
+		return false;
+	}
+
+	return true;
+}
+
+/*
+ * ovsmgr_dp_flow_can_ipv4_set_accel()
+ *	Validate IPv4 set actions and see if flow can be accelerated
+ */
+static bool ovsmgr_dp_flow_can_ipv4_set_accel(const struct ovs_key_ipv4 *key, const struct ovs_key_ipv4 *mask, struct sk_buff *skb)
+{
+	struct iphdr *iph;
+
+	/*
+	 * Check if IP header parameters are changing.
+	 * Allow only DSCP remarking, if other parameters are changing then
+	 * do not allow acceleration.
+	 */
+	iph = ip_hdr(skb);
+	if (mask->ipv4_src) {
+		__be32 new_addr;
+
+		new_addr = OVS_MASKED(iph->saddr, key->ipv4_src, mask->ipv4_src);
+		if (unlikely(new_addr != iph->saddr)) {
+			ovsmgr_trace("%px: Source IP address is changing - %pI4->%pI4\n", key, &iph->saddr, &new_addr);
+			return false;
+		}
+	}
+
+	if (mask->ipv4_dst) {
+		__be32 new_addr;
+
+		new_addr = OVS_MASKED(iph->daddr, key->ipv4_dst, mask->ipv4_dst);
+		if (unlikely(new_addr != iph->daddr)) {
+			ovsmgr_trace("%px: Destination IP address is changing - %pI4->%pI4\n", key, &iph->daddr, &new_addr);
+			return false;
+		}
+	}
+
+	if (mask->ipv4_ttl) {
+		u8 new_ttl;
+
+		new_ttl = OVS_MASKED(iph->ttl, key->ipv4_ttl, mask->ipv4_ttl);
+		if (unlikely(new_ttl != iph->ttl)) {
+			ovsmgr_trace("%px: TTL is changing - %d->%d\n", key, iph->ttl, new_ttl);
+			return false;
+		}
+	}
+
+	if (mask->ipv4_tos) {
+		ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n", key, mask->ipv4_tos, key->ipv4_tos);
+		return true;
+	}
+
+	return false;
+}
+
+/*
+ * ovsmgr_dp_flow_can_ipv6_set_accel()
+ *	Validate IPv6 set actions and see if flow can be accelerated
+ */
+static bool ovsmgr_dp_flow_can_ipv6_set_accel(const struct ovs_key_ipv6 *key, const struct ovs_key_ipv6 *mask, struct sk_buff *skb)
+{
+	struct ipv6hdr *ip6h;
+
+	/*
+	 * Check if IPv6 header parameters are changing.
+	 * Allow only DSCP remarking, if other parameters are changing then
+	 * do not allow acceleration.
+	 */
+	ip6h = ipv6_hdr(skb);
+	if (ovsmgr_dp_is_ipv6_mask_nonzero(mask->ipv6_src)) {
+		__be32 *saddr = (__be32 *)&ip6h->saddr;
+		__be32 new_addr[4];
+
+		ovsmgr_dp_ipv6_mask_addr(saddr, key->ipv6_src, mask->ipv6_src, new_addr);
+		if (unlikely(memcmp(saddr, new_addr, sizeof(new_addr)))) {
+			ovsmgr_trace("%px: Source IP address is changing - %pI6->%pI6\n", key, saddr, new_addr);
+			return false;
+		}
+	}
+
+	if (ovsmgr_dp_is_ipv6_mask_nonzero(mask->ipv6_dst)) {
+		__be32 *daddr = (__be32 *)&ip6h->daddr;
+		__be32 new_addr[4];
+
+		ovsmgr_dp_ipv6_mask_addr(daddr, key->ipv6_src, mask->ipv6_src, new_addr);
+		if (unlikely(memcmp(daddr, new_addr, sizeof(new_addr)))) {
+			ovsmgr_trace("%px: Destination IP address is changing - %pI6->%pI6\n", key, daddr, new_addr);
+			return false;
+		}
+	}
+
+	if (mask->ipv6_hlimit) {
+		u8 new_hlimit;
+
+		new_hlimit = OVS_MASKED(ip6h->hop_limit, key->ipv6_hlimit, mask->ipv6_hlimit);
+		if (unlikely(new_hlimit != ip6h->hop_limit)) {
+			ovsmgr_trace("%px: TTL is changing - %d->%d\n", key, ip6h->hop_limit, new_hlimit);
+			return false;
+		}
+	}
+
+	if (mask->ipv6_tclass) {
+		ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n", key, mask->ipv6_tclass,  key->ipv6_tclass);
+		return true;
+	}
+
+	return false;
+}
+
+/*
+ * ovsmgr_dp_flow_can_udp_set_accel()
+ *	Validate UDP set actions and see if flow can be accelerated
+ */
+static bool ovsmgr_dp_flow_can_udp_set_accel(const struct ovs_key_udp *key, const struct ovs_key_udp *mask, struct sk_buff *skb)
+{
+	struct udphdr *uh;
+	__be16 src, dst;
+
+	uh = udp_hdr(skb);
+	src = OVS_MASKED(uh->source, key->udp_src, mask->udp_src);
+	dst = OVS_MASKED(uh->dest, key->udp_dst, mask->udp_dst);
+
+	if (unlikely(src != uh->source) || (unlikely(dst != uh->dest)) ) {
+		ovsmgr_trace("%px: Change Source/Dest port: sport: %d->%d, dport: %d->%d\n", key,
+				ntohs(uh->source), ntohs(src), ntohs(uh->dest), ntohs(dst));
+		return false;
+	}
+
+	return true;
+}
+
+/*
+ * ovsmgr_dp_flow_can_tcp_set_accel()
+ *	Validate TCP set actions and see if flow can be accelerated
+ */
+static bool ovsmgr_dp_flow_can_tcp_set_accel(const struct ovs_key_tcp *key, const struct ovs_key_tcp *mask, struct sk_buff *skb)
+{
+	struct tcphdr *th;
+	__be16 src, dst;
+
+	th = tcp_hdr(skb);
+	src = OVS_MASKED(th->source, key->tcp_src, mask->tcp_src);
+	dst = OVS_MASKED(th->dest, key->tcp_dst, mask->tcp_dst);
+
+	if (unlikely(src != th->source) || (unlikely(dst != th->dest)) ) {
+		ovsmgr_trace("%px: Change Source/Dest port: sport: %d->%d, dport: %d->%d\n", key,
+				ntohs(th->source), ntohs(src), ntohs(th->dest), ntohs(dst));
+		return false;
+	}
+
+	return true;
+}
+
+/*
  * ovsmgr_dp_flow_can_set_mask_accel()
  *	Validate flow and actions and see if flow can be accelerated
  */
-static bool ovsmgr_dp_flow_can_set_mask_accel(struct sw_flow_key *key, const struct nlattr *a)
+static bool ovsmgr_dp_flow_can_set_mask_accel(struct sw_flow_key *key, const struct nlattr *a, struct sk_buff *skb)
 {
 	switch (nla_type(a)) {
 	case OVS_KEY_ATTR_PRIORITY:
 	case OVS_KEY_ATTR_SKB_MARK:
 		return true;
 	case OVS_KEY_ATTR_IPV4: {
-		    const struct ovs_key_ipv4 *key = nla_data(a);
+		    const struct ovs_key_ipv4 *v4_key = nla_data(a);
 		    const struct ovs_key_ipv4 *mask = ((struct ovs_key_ipv4 *)nla_data(a) + 1); /* mask starts after key */
 
-		    if (mask->ipv4_src | mask->ipv4_dst | mask->ipv4_ttl) {
-			    return false;
-		    }
-
-		    if (mask->ipv4_tos) {
-			ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n", key, mask->ipv4_tos, key->ipv4_tos);
-			return true;
+		    if (ovsmgr_dp_flow_can_ipv4_set_accel(v4_key, mask, skb)) {
+			    ovsmgr_trace("%px: IPv4 set actions are supported\n", key);
+			    return true;
 		    }
 
 		    break;
 	}
 	case OVS_KEY_ATTR_IPV6: {
-		    const struct ovs_key_ipv6 *key = nla_data(a);
+		    const struct ovs_key_ipv6 *v6_key = nla_data(a);
 		    const struct ovs_key_ipv6 *mask = ((struct ovs_key_ipv6*)nla_data(a) + 1); /* mask starts after key */
 
-		    if (ovsmgr_dp_is_ipv6_mask_nonzero(mask->ipv6_src) ||
-			ovsmgr_dp_is_ipv6_mask_nonzero(mask->ipv6_dst) ||
-			mask->ipv6_label || mask->ipv6_hlimit) {
-			    return false;
+		    if (ovsmgr_dp_flow_can_ipv6_set_accel(v6_key, mask, skb)) {
+			    ovsmgr_trace("%px: IPv6 set actions are supported\n", key);
+			    return true;
 		    }
 
-		    if (mask->ipv6_tclass) {
-			    ovsmgr_info("%px: Change ipv4 TOS/DSCP to %x:%d\n",
-					    key, mask->ipv6_tclass,  key->ipv6_tclass);
+		    break;
+	}
+	case OVS_KEY_ATTR_ETHERNET: {
+		    const struct ovs_key_ethernet *eth_key = nla_data(a);
+		    const struct ovs_key_ethernet *mask = ((struct ovs_key_ethernet*)nla_data(a) + 1); /* mask starts after key */
+
+		    if (ovsmgr_dp_flow_can_eth_set_accel(eth_key, mask, skb)) {
+			    ovsmgr_trace("%px: Ethernet set actions are supported\n", key);
+			    return true;
+		    }
+
+		    break;
+	}
+	case OVS_KEY_ATTR_TCP: {
+		    const struct ovs_key_tcp *tcp_key = nla_data(a);
+		    const struct ovs_key_tcp *mask = ((struct ovs_key_tcp*)nla_data(a) + 1); /* mask starts after key */
+
+		    if (ovsmgr_dp_flow_can_tcp_set_accel(tcp_key, mask, skb)) {
+			    ovsmgr_trace("%px: TCP set actions are supported\n", key);
+			    return true;
+		    }
+
+		    break;
+	}
+	case OVS_KEY_ATTR_UDP: {
+		    const struct ovs_key_udp *udp_key = nla_data(a);
+		    const struct ovs_key_udp *mask = ((struct ovs_key_udp*)nla_data(a) + 1); /* mask starts after key */
+
+		    if (ovsmgr_dp_flow_can_udp_set_accel(udp_key, mask, skb)) {
+			    ovsmgr_trace("%px: UDP set actions are supported\n", key);
 			    return true;
 		    }
 
@@ -588,7 +813,7 @@ static bool ovsmgr_dp_flow_can_accel(struct sw_flow *sf, struct sw_flow_key *key
 		case OVS_ACTION_ATTR_SET_MASKED:
 		case OVS_ACTION_ATTR_SET_TO_MASKED: {
 		     ovsmgr_info("%px: Action is SET_MASKED/SET_TO_MASKED: %d\n", sf, nla_type(a));
-		     if (!ovsmgr_dp_flow_can_set_mask_accel(&sf->key, nla_data(a))) {
+		     if (!ovsmgr_dp_flow_can_set_mask_accel(&sf->key, nla_data(a), skb)) {
 			     return false;
 		     }
 
