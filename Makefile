@@ -6,7 +6,7 @@ endif
 
 ccflags-y := -I$(obj) -I$(obj)/..
 ccflags-y += -DOVSMGR_DEBUG_LEVEL=0
-ccflags-y += -Werror
+ccflags-y += -Werror -Wall
 
 obj-m += qca-ovsmgr.o
 qca-ovsmgr-objs := ovsmgr.o ovsmgr_dp.o ovsmgr_debugfs.o
