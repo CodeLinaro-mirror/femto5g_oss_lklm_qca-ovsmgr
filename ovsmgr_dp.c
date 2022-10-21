@@ -1371,7 +1371,7 @@ static void ovsmgr_dp_port_add(void *dp, void *vp, int vp_num, enum ovs_vport_ty
 		}
 	}
 
-	ovsmgr_info("%px:%px new port - dev = %s\n", dp, vp, dev->name);
+	ovsmgr_info("%px:%px new port - dev = %s vp_num %d\n", dp, vp, dev->name, vp_num);
 
 	nodp = kmalloc(sizeof(*nodp), GFP_KERNEL);
 	if (!nodp) {
@@ -2024,6 +2024,7 @@ struct net_device *ovsmgr_dp_port_dev_find_by_mac(struct sk_buff *skb, struct ne
 	}
 
 	ovs_port = nodp->dev;
+	dev_hold(ovs_port);
 	read_unlock_bh(&ovsmgr_ctx.lock);
 
 	return ovs_port;
