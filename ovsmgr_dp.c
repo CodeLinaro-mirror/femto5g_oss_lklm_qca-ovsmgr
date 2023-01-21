@@ -1323,29 +1323,61 @@ static void ovsmgr_dp_port_del(void *dp, void *vp, struct net_device *dev)
 	}
 
 	/*
-	 * Remove port instance
-	 */
-	list_del(&nodp->node);
-	write_unlock_bh(&ovsmgr_ctx.lock);
-
-	kfree(nodp);
-
-	/*
 	 * Check if master_dev and dev are same and they are internal port.
 	 * These conditions will mean that bridge device is deleted,
 	 * send OVSMGR_DP_BR_DEL notifier.
 	 */
 	if ((master_dev == dev) && is_vport_internal) {
-		info.dev = master_dev;
-		ovsmgr_notifiers_call(&info, OVSMGR_DP_BR_DEL);
+		struct ovsmgr_dp_port *nodp_port, *temp_port;
+		struct list_head del_list;
+		INIT_LIST_HEAD(&del_list);
+
+		/*
+		 * Iterate through the port_list to delete all the ports attached.
+		 */
+		list_for_each_entry_safe(nodp_port, temp_port, &nod->port_list, node) {
+			list_del(&nodp_port->node);
+
+			/*
+			 * Get deletable list
+			 */
+			list_add(&nodp_port->node, &del_list);
+		}
+		write_unlock_bh(&ovsmgr_ctx.lock);
+
+		/*
+		 * The assumption here is that bridge delete will be issued last.
+		 */
+		list_for_each_entry_safe(nodp_port, temp_port, &del_list, node) {
+			if (nodp_port->dev != master_dev) {
+				port.master = master_dev;
+				port.dev = nodp_port->dev;
+				info.port = &port;
+
+				ovsmgr_notifiers_call(&info, OVSMGR_DP_PORT_DEL);
+			} else {
+				info.dev = master_dev;
+				ovsmgr_notifiers_call(&info, OVSMGR_DP_BR_DEL);
+			}
+
+			/*
+			 * Free the port from the deletable list.
+			 */
+			kfree(nodp_port);
+		}
+
 		return;
 	}
+
+	list_del(&nodp->node);
+	write_unlock_bh(&ovsmgr_ctx.lock);
 
 	port.master = master_dev;
 	port.dev = dev;
 	info.port = &port;
 
 	ovsmgr_notifiers_call(&info, OVSMGR_DP_PORT_DEL);
+	kfree(nodp);
 }
 
 /*
