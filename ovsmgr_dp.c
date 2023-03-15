@@ -1,9 +1,12 @@
 /*
  **************************************************************************
  * Copyright (c) 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
  * above copyright notice and this permission notice appear in all copies.
+ *
  * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
  * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
  * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
@@ -1322,48 +1325,56 @@ static void ovsmgr_dp_port_del(void *dp, void *vp, struct net_device *dev)
 		is_vport_internal = true;
 	}
 
+	ovsmgr_info("nodp=%px: dev=%s master=%s\n", nodp, dev->name, master_dev->name);
+
 	/*
-	 * Check if master_dev and dev are same and they are internal port.
-	 * These conditions will mean that bridge device is deleted,
-	 * send OVSMGR_DP_BR_DEL notifier.
+	 * If dev is a bridge, then
+	 * 1. delete member ports from DP's port_list and add them to a temporary list
+	 * 2. send OVSMGR_DP_PORT_DEL event for each port in the temporary list and
+	 *    free the memory used by each port
+	 * 3. delete the bridge from DP's port_list
+	 * 4. send OVSMGR_DP_BR_DEL event for the bridge and free the memory used by the bridge
+	 * NOTE:
+	 * We cannot delete the bridge from DP's port_list before all OVSMGR_DP_PORT_DEL
+	 * events are sent (see ovsmgr_dp_dev_is_master()).
 	 */
 	if ((master_dev == dev) && is_vport_internal) {
-		struct ovsmgr_dp_port *nodp_port, *temp_port;
+		struct ovsmgr_dp_port *nodp_port, *temp_port, *nodp_master = NULL;
 		struct list_head del_list;
 		INIT_LIST_HEAD(&del_list);
 
 		/*
-		 * Iterate through the port_list to delete all the ports attached.
+		 * Iterate through the port_list to delete all member ports
 		 */
 		list_for_each_entry_safe(nodp_port, temp_port, &nod->port_list, node) {
-			list_del(&nodp_port->node);
+			if (nodp_port->master_dev != master_dev) {
+				continue;
+			}
 
-			/*
-			 * Get deletable list
-			 */
-			list_add(&nodp_port->node, &del_list);
+			if (nodp_port->dev == master_dev) {
+				nodp_master = nodp_port;
+			} else {
+				list_del(&nodp_port->node);
+				list_add(&nodp_port->node, &del_list);
+			}
 		}
 		write_unlock_bh(&ovsmgr_ctx.lock);
 
-		/*
-		 * The assumption here is that bridge delete will be issued last.
-		 */
 		list_for_each_entry_safe(nodp_port, temp_port, &del_list, node) {
-			if (nodp_port->dev != master_dev) {
-				port.master = master_dev;
-				port.dev = nodp_port->dev;
-				info.port = &port;
-
-				ovsmgr_notifiers_call(&info, OVSMGR_DP_PORT_DEL);
-			} else {
-				info.dev = master_dev;
-				ovsmgr_notifiers_call(&info, OVSMGR_DP_BR_DEL);
-			}
-
-			/*
-			 * Free the port from the deletable list.
-			 */
+			port.master = master_dev;
+			port.dev = nodp_port->dev;
+			info.port = &port;
+			ovsmgr_notifiers_call(&info, OVSMGR_DP_PORT_DEL);
 			kfree(nodp_port);
+		}
+
+		if (nodp_master) {
+			write_lock_bh(&ovsmgr_ctx.lock);
+			list_del(&nodp_master->node);
+			write_unlock_bh(&ovsmgr_ctx.lock);
+			info.dev = master_dev;
+			ovsmgr_notifiers_call(&info, OVSMGR_DP_BR_DEL);
+			kfree(nodp_master);
 		}
 
 		return;
